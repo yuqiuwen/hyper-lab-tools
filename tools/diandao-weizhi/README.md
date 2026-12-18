@@ -87,8 +87,10 @@ node build.mjs        # 生成 web/index.html、web/orb.html、web/stage.html、
 ## 发版
 
 1. 修改 `src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `build.mjs` 里的版本号（当前 1.0.0）。
-2. 提交并推送 `main`：GitHub Actions 自动构建，产物在本次运行的 Artifacts 里。
-3. 需要正式 Release 时打标签：`git tag v1.0.0 && git push origin v1.0.0`。
+2. 推送 `main` 后到 GitHub Actions 页手动运行 `Build Desktop (点到为止)`（普通推送不自动打包），
+   产物在本次运行的 Artifacts 里：`dist/` 下的安装包统一命名为
+   `diandao-weizhi-<版本>-macOS-universal.dmg` / `diandao-weizhi-<版本>-Windows-x64-setup.exe`，zip 内只有一层文件名。
+3. 需要正式 Release 时打标签：`git tag v1.0.0 && git push origin v1.0.0`（自动构建并创建 Release）。
 
 ## 图标
 
