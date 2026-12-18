@@ -355,7 +355,7 @@ const Orb = {
     await this.collapse();
   },
 
-  /* 关闭悬浮球：隐藏窗口并把布局复位成收起态，之后点主窗口顶栏的悬浮球图标可重新唤出 */
+  /* 关闭悬浮球：隐藏窗口并把布局复位成收起态，然后回到主控台（唤出悬浮球时主窗口被最小化收起来了） */
   async closeOrb() {
     clearTimeout(this.hoverIn);
     clearTimeout(this.hoverOut);
@@ -366,6 +366,7 @@ const Orb = {
     this.els.root.classList.remove('expanded', 'menu-open');
     await DesktopBridge.hideOrb();
     await this.applyLayout(false, false);
+    await DesktopBridge.focusMain();
   },
 
   /* ---------- 跨窗口同步 ---------- */

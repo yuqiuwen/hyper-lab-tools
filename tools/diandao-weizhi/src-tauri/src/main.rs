@@ -205,6 +205,17 @@ async fn focus_main(app: AppHandle) -> Result<(), String> {
             .ok_or_else(|| "main window missing".to_string())?;
         let _ = win.unminimize();
         let _ = win.show();
+        #[cfg(target_os = "macos")]
+        {
+            // 主窗口刚被最小化时 tao 的 set_focus 会跳过激活应用（isMiniaturized 检查），
+            // 这里显式 activateIgnoringOtherApps，保证从 PPT 全屏 Space 也能切回中控台
+            use objc::runtime::Object;
+            use objc::{class, msg_send, sel, sel_impl};
+            unsafe {
+                let ns_app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+                let _: () = msg_send![ns_app, activateIgnoringOtherApps: true];
+            }
+        }
         win.set_focus().map_err(|e| e.to_string())
     })
 }
@@ -243,18 +254,32 @@ fn toggle_orb_inner(app: &AppHandle) -> Result<(), String> {
             hide_orb_window(app, &orb).map_err(|e| e.to_string())?;
         } else {
             show_orb_window(app, &orb).map_err(|e| e.to_string())?;
+            minimize_main(app);
         }
         return Ok(());
     }
-    create_orb(app).map_err(|e| e.to_string())
+    create_orb(app).map_err(|e| e.to_string())?;
+    minimize_main(app);
+    Ok(())
 }
 
 fn show_orb_inner(app: &AppHandle) -> Result<(), String> {
     if let Some(orb) = app.get_webview_window(ORB_LABEL) {
         show_orb_window(app, &orb).map_err(|e| e.to_string())?;
+        minimize_main(app);
         return Ok(());
     }
-    create_orb(app).map_err(|e| e.to_string())
+    create_orb(app).map_err(|e| e.to_string())?;
+    minimize_main(app);
+    Ok(())
+}
+
+/// 唤出悬浮球时把主控台（主窗口）收起来（最小化到 Dock / 任务栏），避免盖住 PPT；
+/// 在悬浮球右键菜单点「进入中控台」（focus_main）或「关闭悬浮球」（前端再调 focus_main）会恢复。
+fn minimize_main(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.minimize();
+    }
 }
 
 fn hide_orb_inner(app: &AppHandle) -> Result<(), String> {
@@ -565,6 +590,17 @@ fn show_stage(app: &AppHandle, stage_state: Option<serde_json::Value>) -> Result
         use tauri_nspanel::ManagerExt;
         if let Ok(panel) = app.get_webview_panel(STAGE_LABEL) {
             panel.order_front_regardless();
+            if interactive {
+                // 抽人层要接键盘（Esc 取消开奖 / 关闭结果）：非激活面板（NSNonactivatingPanelMask）
+                // 可以在不激活本应用的前提下成为 key window；再把 WKWebView 设为第一响应者，
+                // 键盘事件才会落进 stage 页面（悬浮球抽人时用户焦点可能还在 PPT 或主窗口上）
+                panel.set_becomes_key_only_if_needed(false);
+                panel.make_key_window();
+                let _ = win.as_ref().set_focus();
+            } else {
+                // 倒计时保持点击穿透，不抢键盘
+                panel.set_becomes_key_only_if_needed(true);
+            }
             return Ok(());
         }
     }

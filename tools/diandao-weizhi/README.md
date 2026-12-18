@@ -50,8 +50,12 @@ tools/diandao-weizhi/
   悬停 60ms 后展开、移出 460ms 后收起（拖动期间不收起），展开 / 打开菜单后 520ms 为保护期，避免窗口改尺寸触发一次假
   `mouseleave` 把胶囊条立刻收起；把手同时监听 `pointerdown` 与 `click`，面板未激活时第一次点击也能立即展开。
   每次切换调用 Rust 的 `orb_layout(expanded, edge, centerY, menu)` 调整窗口尺寸与贴边位置。
+- **唤出与收起主控台**：点主窗口顶栏悬浮球图标（`toggle_orb` / `show_orb`）唤出悬浮球时，Rust 会把主窗口
+  `minimize()` 收起来（避免挡住 PPT）；在悬浮球右键菜单点「进入中控台」或「关闭悬浮球」都会调用 `focus_main`
+  把主窗口取消最小化、显示并激活回前台（macOS 显式 `NSApp.activateIgnoringOtherApps`，主窗口刚最小化时
+  tao 的 `set_focus` 不会激活应用）。`focus_main` 也会把焦点给主窗口 webview，方便继续操作。
 - **右键菜单**：在把手或胶囊条上点右键（`contextmenu`）弹出两行菜单：「进入中控台」调用 `focus_main` 显示并聚焦主窗口后收回；
-  「关闭悬浮球」调用 `hide_orb` 隐藏窗口并把布局复位成收起态（之后点主窗口顶栏的悬浮球图标可重新唤出）。
+  「关闭悬浮球」调用 `hide_orb` 隐藏窗口、把布局复位成收起态，再调用 `focus_main` 回到主控台（之后点主窗口顶栏的悬浮球图标可重新唤出）。
   菜单打开时窗口向屏幕内侧加宽 144px（212 → 356，高度不变，贴边一侧与竖直位置都不动），右边缘时菜单在胶囊左侧、左边缘镜像；
   再点右键 / Esc / 鼠标移出自动收起都会关闭菜单并把窗口缩回 212。
 - **鼠标位置轮询兜底**：`orb.html` 每 120ms 调 `orb_pointer_inside`（Rust 在主线程读 `app.cursor_position()`
@@ -68,6 +72,9 @@ tools/diandao-weizhi/
   揭晓后点空白处、右上角「关闭」或 Esc 收起，8 秒无操作也会自动收起；点「再抽一位」留在大屏继续抽，
   点「这次不算」撤回后自动重抽，点「收下结果」直接收起大屏；解码中点任意处不打断，按 Esc 取消本次开奖（不写入记录）。
   本轮抽完时主按钮变成「重置本轮」，再点清空本轮进度并收起大屏；多人模式沿用已保存的人数设置。
+  macOS 显示抽人层时会把 stage 面板 `set_becomes_key_only_if_needed(false)` + `make_key_window()` 并让
+  `Webview::set_focus()` 把 WKWebView 设为第一响应者：非激活面板（`NSNonactivatingPanelMask`）可在不激活应用的情况下
+  接收键盘，所以悬浮球抽人时焦点即使在 PPT 或主窗口上，Esc 也能取消 / 收起；倒计时模式仍 `becomes_key_only_if_needed(true)` 不抢键盘。
 - **拖动吸附**：按住胶囊条的握把（`data-tauri-drag-region`）拖动，`WindowEvent::Moved` 防抖 260ms 后由 Rust
   按所在显示器判断左 / 右边缘并 `set_position`，再广播 `orb-snapped` 让页面记住新位置。
 - **大屏展示**：`stage_show(payload)` 把内容存档到 Rust 的 `StageState` 并广播 `diandao-stage`；
