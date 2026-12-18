@@ -129,6 +129,13 @@
 .record-item .ri-main { flex: 1; min-width: 0; }
 .record-item .ri-name { font-weight: 700; font-size: var(--fs-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .record-item .ri-meta { font-size: var(--fs-sm); color: var(--ink-faint); margin-top: 3px; }
+.record-item .ri-del {
+  width: 32px; height: 32px; flex: none; padding: 0; border-radius: 9px;
+  display: grid; place-items: center; color: var(--ink-faint);
+  transition: background .15s, color .15s;
+}
+.record-item .ri-del svg { width: 16px; height: 16px; display: block; }
+.record-item .ri-del:hover { background: var(--danger-soft); color: var(--danger); }
 .rarity-common { background: var(--gold); }
 .rarity-rare { background: var(--gold-bright); }
 .rarity-legend { background: linear-gradient(135deg, var(--gold-deep), var(--gold-bright), var(--gold)); }

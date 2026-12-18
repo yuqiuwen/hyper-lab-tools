@@ -1295,6 +1295,10 @@ const FateDraw = {
         main.appendChild(el('div', { class: 'ri-meta', text: `${fmtTime(r.time)} · ${r.mode === 'auto' ? '自动' : '手动'} · ${r.sign || ''}` }));
         item.appendChild(main);
         item.appendChild(el('span', { class: 'badge ' + (r.result === 'undone' ? 'mute' : 'ok'), text: r.result === 'undone' ? '已撤销' : '已抽' }));
+        item.appendChild(el('button', {
+          class: 'ri-del', type: 'button', title: '删除这条记录', 'aria-label': `删除 ${r.nameSnapshot} 的记录`,
+          html: UI_ICONS.trash, onclick: () => this.deleteRecord(r.id),
+        }));
         list.appendChild(item);
       });
       box.appendChild(list);
@@ -1312,6 +1316,50 @@ const FateDraw = {
       } }));
     }
     openDrawer('点名记录', box);
+  },
+
+  /* 删除单条点名记录（可撤销）：本轮还在撤销栈里的记录，删掉等于撤回这次抽取，
+   * 同学重新回到奖池，也不会再被 Ctrl+Z 撤回；历史记录只从列表移除 */
+  deleteRecord(id) {
+    const idx = this.recent.findIndex(r => r.id === id);
+    if (idx < 0) return;
+    const rec = this.recent[idx];
+    const undoIdx = this.undoStack.findIndex(x => x.id === id);
+    const inRound = undoIdx >= 0;
+    const roundId = this.roundSettings.roundId;
+    const drawnIdx = (inRound && rec.result !== 'undone') ? this.drawn.lastIndexOf(rec.studentId) : -1;
+    this.recent.splice(idx, 1);
+    if (inRound) {
+      this.undoStack.splice(undoIdx, 1);
+      if (drawnIdx >= 0) this.drawn.splice(drawnIdx, 1);
+    }
+    this.persist();
+    this.renderStatus();
+    this.refreshRecordsDrawer();
+    toast(`已删除「${rec.nameSnapshot}」的记录`, 3400, {
+      label: '撤销',
+      onClick: () => {
+        if (this.recent.some(r => r.id === rec.id)) return;
+        this.recent.splice(Math.min(idx, this.recent.length), 0, rec);
+        // 撤销期间如果已经重置过本轮（roundId 变了），只把记录放回列表，不再动新回合的进度
+        const sameRound = inRound && this.roundSettings.roundId === roundId;
+        if (sameRound && !this.undoStack.some(x => x.id === rec.id)) {
+          this.undoStack.splice(Math.min(undoIdx, this.undoStack.length), 0, rec);
+        }
+        if (sameRound && drawnIdx >= 0) this.drawn.splice(Math.min(drawnIdx, this.drawn.length), 0, rec.studentId);
+        this.persist();
+        this.renderStatus();
+        this.refreshRecordsDrawer();
+        toast('记录恢复了');
+      },
+    });
+  },
+
+  /* 点名记录抽屉开着时，删除 / 恢复后原地刷新列表 */
+  refreshRecordsDrawer() {
+    const drawer = $('#drawer');
+    const title = $('#drawer-title');
+    if (drawer && drawer.classList.contains('open') && title && title.textContent === '点名记录') this.openRecords();
   },
 
   /* ---------- 键盘 ---------- */
