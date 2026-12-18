@@ -26,6 +26,7 @@ const GroupTool = {
     this.leaders = [];
     this._gridSig = '';
     this.lastPairs = null;
+    this.loadSavedResult();
 
     const stage = el('div', { class: 'gp-stage' });
 
@@ -93,6 +94,7 @@ const GroupTool = {
     this._gridSig = '';
     this.lastPairs = null;
     this.saveSettings();
+    this.saveResult();
     this.render();
   },
 
@@ -170,6 +172,7 @@ const GroupTool = {
     this.leaders = [];
     this._gridSig = '';
     this.lastPairs = bestPairs;
+    this.saveResult();
 
     if (this.mode === 'count' && list.length < this.value) {
       this.ctx?.toast?.(`人数不足，已改为 ${this.groups.length} 组`);
@@ -218,8 +221,46 @@ const GroupTool = {
       const d = Store.displayName(s, Store.state.settings.showNo);
       this.ctx?.toast?.(`第 ${gi + 1} 组组长：${d.main}`);
     }
+    this.saveResult();
     // 只更新这一组的组长样式，不重建网格，避免重播入场动效
     this.syncLeaderDom(gi);
+  },
+
+  /* ---------- 分组结果持久化（供悬浮球生成结果、主窗口刷新与跨窗口同步） ---------- */
+  loadSavedResult() {
+    const c = Store.currentClass();
+    const saved = Store.getToolState('group-result', '__global__');
+    if (!saved || !c || saved.classId !== c.id || !Array.isArray(saved.groups)) {
+      this.groups = []; this.leaders = []; this.lastPairs = null;
+      return;
+    }
+    const groups = saved.groups
+      .map(ids => (ids || []).map(id => Store.getStudent(id)).filter(Boolean))
+      .filter(g => g.length);
+    this.groups = groups;
+    this.leaders = Array.isArray(saved.leaders) ? saved.leaders.slice() : [];
+    this.lastPairs = groups.length ? this.pairSet(groups) : null;
+  },
+
+  saveResult() {
+    const c = Store.currentClass();
+    if (!c) return;
+    Store.setToolState('group-result', '__global__', {
+      classId: c.id,
+      mode: this.mode,
+      value: this.value,
+      groups: this.groups.map(g => g.map(s => s.id)),
+      leaders: this.leaders.slice(),
+      savedAt: Date.now(),
+    });
+  },
+
+  /* 悬浮球等其他窗口改了分组结果后，重新读取并刷新（跳过入场动效） */
+  syncFromStorage() {
+    if (!this.root || !this.stageEl) return;
+    this.loadSavedResult();
+    this._gridSig = '';
+    this.render();
   },
 
   syncLeaderDom(gi) {

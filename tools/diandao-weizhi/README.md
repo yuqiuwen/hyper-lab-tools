@@ -5,69 +5,84 @@
 
 | 产物 | 用途 |
 | --- | --- |
-| `点到为止.html` | 单文件离线网页，浏览器直接打开（无悬浮条入口） |
-| `web/index.html` + `web/bar.html` | 桌面壳（Tauri v2）内嵌资源：主窗口 + 悬浮条窗口 |
+| `点到为止.html` | 单文件离线网页，浏览器直接打开（无悬浮球入口） |
+| `web/index.html` + `web/orb.html` + `web/stage.html` | 桌面壳（Tauri v2）内嵌资源：主窗口 + 贴边悬浮球 + 大屏展示层 |
 | Windows `.exe`、macOS `.dmg` | GitHub Actions 云端打包的桌面安装包 |
 
 ## 目录结构
 
 ```
 tools/diandao-weizhi/
-├── build.mjs                  构建脚本：内联 CSS/JS，生成 web/index.html、web/bar.html、点到为止.html
+├── build.mjs                  构建脚本：内联 CSS/JS，生成 web/index.html、web/orb.html、web/stage.html、点到为止.html
 ├── logo.svg                   品牌标志
 ├── 使用说明.txt                给老师看的操作说明
 ├── src/
-│   ├── index.template.html    主界面模板（含桌面版专属的顶栏「悬浮条」按钮）
-│   ├── bar.template.html      悬浮条窗口模板（body.bar-body，仅 680×164）
-│   ├── css/                   base / shell / console / roster / fate / group / bar
+│   ├── index.template.html    主界面模板（含桌面版专属的顶栏「悬浮球」按钮）
+│   ├── orb.template.html      贴边悬浮球窗口模板（body.orb-body：半圆把手 + 圆形遥控器）
+│   ├── stage.template.html    大屏展示层模板（body.stage-body：抽人结果 / 大号倒计时）
+│   ├── css/                   base / shell / console / roster / fate / group / orb / stage
 │   └── js/
 │       ├── 00-util.js … 09-console.js   应用逻辑（点名、计时、分组、名单、主控台）
 │       ├── 10-bridge.js       DesktopBridge：Tauri 命令调用 + 跨窗口同步
-│       └── 11-floatbar.js     FloatBar：悬浮条窗口的点名 / 计时逻辑
+│       ├── 11-orb.js          Orb：悬浮球的展开收起、抽人 / 撤回 / 分组 / 计时
+│       └── 12-stage.js        Stage：大屏层的抽人结果与倒计时渲染
 ├── scripts/make-icons.py      重新生成应用图标（rsvg-convert + Pillow + iconutil）
 └── src-tauri/
-    ├── Cargo.toml             依赖 tauri 2；macOS 额外依赖 tauri-nspanel（已锁定 rev）
+    ├── Cargo.toml             依赖 tauri 2（macos-private-api）；macOS 额外依赖 tauri-nspanel（已锁定 rev）
     ├── tauri.conf.json        产品名「点到为止」、mainBinaryName、frontendDist=../web
     ├── tauri.windows.conf.json  Windows 只打 NSIS 安装包（免 WiX）
     ├── capabilities/default.json
     ├── icons/                 32/128/256/512 PNG、icon.ico、icon.icns、app-icon.svg
-    └── src/main.rs            悬浮条窗口创建、Windows/macOS 置顶与不抢焦点处理
+    └── src/main.rs            三窗口（main / orb / stage）创建、贴边吸附、平台置顶与点击穿透
 ```
 
-## 悬浮条是怎么工作的
+## 贴边悬浮球是怎么工作的
 
-- **两个窗口、一份数据**：主窗口与悬浮条窗口同源，共用 `localStorage['lingxi-classroom.v2']`。
-  悬浮条写的是与主窗口完全相同的存储结构：
+- **三个窗口、一份数据**：主窗口 `main`、悬浮球 `orb`（28×56 收起半圆 / 208×208 展开圆盘）、大屏层 `stage`
+  （全屏透明、点击穿透）同源，共用 `localStorage['lingxi-classroom.v2']`。悬浮球写的是与主窗口完全相同的存储结构：
   - 点名：`toolStates['fate-draw'][classId]`（`drawnIds / undoStack / recent / settings`），
     抽人算法、签文规则、多人 `batchId` 整批撤回、2 小时自动过期都与主窗口一致；
-  - 计时：`toolStates.countdown.__global__`（绝对结束时间 `endsAt` 续算）。
+  - 计时：`toolStates.countdown.__global__`（绝对结束时间 `endsAt` 续算）；
+  - 分组：读 `toolStates.group`（组数 / 每组人数），结果写 `toolStates['group-result'].__global__`
+    （`{ classId, mode, value, groups, leaders, savedAt }`），主窗口分组页与它双向同步；
+  - 悬浮球位置偏好：`localStorage['diandao.orb.v1']`（`{ edge, centerY }`）。
+- **展开与收起**：悬浮球页面监听 `mouseenter / mouseleave`，移入 110ms 后展开、移出 620ms 后收起（拖动期间不收起），
+  每次切换调用 Rust 的 `orb_layout(expanded, edge, centerY)` 调整窗口尺寸与贴边位置。
+- **拖动吸附**：按住圆盘空白处（`data-tauri-drag-region`）拖动，`WindowEvent::Moved` 防抖 260ms 后由 Rust
+  按所在显示器判断左 / 右边缘并 `set_position`，再广播 `orb-snapped` 让页面记住新位置。
+- **大屏展示**：`stage_show(payload)` 把内容存档到 Rust 的 `StageState` 并广播 `diandao-stage`；
+  `stage.html` 首次加载用 `stage_ready` 拉取待显示内容。`draw` 显示姓名（单人超大 / 多人并排）+ 签文 + 本轮剩余，
+  5 秒后自动 `stage_hide`；`countdown` 由悬浮球每秒推送 `diandao-stage-tick` 更新，归零显示「时间到」4 秒后收起。
 - **跨窗口同步**：`Store.save()` 后由 `DesktopBridge.emitSync()` 通过 Tauri 事件 `diandao-sync`
-  通知另一个窗口；对方 `Store.load()` 后刷新界面（主窗口在点名页 / 计时页时调用
-  `FateDraw.syncFromStorage()` / `Countdown.syncFromStorage()`）。浏览器多标签页则用 `storage` 事件兜底。
-- **主窗口入口**：顶栏的悬浮条图标（仅桌面版显示，`body.is-desktop`），点击调用 `toggle_bar` 命令。
-- **悬浮条内容**：顶栏（可拖拽、班级胶囊、收起按钮）；左侧随便点（开抽 / 再抽一位 / 撤回 / 重置本轮、
-  抽中姓名与签文、奖池剩余）；右侧课堂计时（开始 / 暂停 / 继续 / 再战一轮、+1 分、重置、场景或任务名）。
-  多人模式下按设置的人数一次抽出多人。
+  通知其他窗口；对方 `Store.load()` 后刷新界面（主窗口在点名页 / 计时页 / 分组页时分别调用
+  `FateDraw.syncFromStorage()` / `Countdown.syncFromStorage()` / `GroupTool.syncFromStorage()`）。
+  浏览器多标签页则用 `storage` 事件兜底。
+- **主窗口入口**：顶栏的悬浮球图标（仅桌面版显示，`body.is-desktop`），点击调用 `toggle_orb` 命令。
 
 ## 平台处理（src-tauri/src/main.rs）
 
 | 平台 | 处理 |
 | --- | --- |
-| Windows | 悬浮条为无边框置顶窗口，追加 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW \| WS_EX_TOPMOST`：点击不抢焦点、不进任务栏 / Alt-Tab。另有后台线程每 1.5 秒 `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)` 重新置顶，避免被 PPT 放映窗口压下去。 |
-| macOS | 通过 `tauri-nspanel` 把窗口转成 `NSPanel`，设置 `NSWindowStyleMaskNonActivatingPanel`（点击不激活应用）、`NSStatusWindowLevel`（25）、`NSWindowCollectionBehaviorFullScreenAuxiliary \| CanJoinAllSpaces`，可浮在其他应用的全屏 Space 上；`setHidesOnDeactivate(false)`、`setBecomesKeyOnlyIfNeeded(true)`。 |
+| Windows | 悬浮球与大屏层为无边框透明置顶窗口，追加 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW \| WS_EX_TOPMOST`：点击不抢焦点、不进任务栏 / Alt-Tab。大屏层用 `set_ignore_cursor_events(true)` 点击穿透。后台线程每 1.5 秒依次把大屏层与悬浮球 `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)` 重新置顶，避免被 PPT 放映窗口压下去。 |
+| macOS | 通过 `tauri-nspanel` 把窗口转成 `NSPanel`，设置 `NSWindowStyleMaskNonActivatingPanel`（点击不激活应用）、`NSStatusWindowLevel`（25）、`NSWindowCollectionBehaviorFullScreenAuxiliary \| CanJoinAllSpaces`，可浮在其他应用的全屏 Space 上；`setHidesOnDeactivate(false)`、`setBecomesKeyOnlyIfNeeded(true)`、`set_released_when_closed(false)`。大屏层 `order_front_regardless()` 并忽略鼠标事件。 |
 | 其他 | 普通置顶窗口（仅保证能编译，未做特别优化）。 |
 
-窗口创建命令（`toggle_bar` / `show_bar`）是 `async` 的：Tauri 在 Windows 上同步命令里建窗会死锁（wry#583）。
-主窗口关闭时会一并关闭悬浮条窗口，应用正常退出。
+**线程模型**：macOS 的 AppKit 调用（建窗、`set_level`、NSPanel 属性）必须在主线程执行，而 Tauri 的 `async`
+命令运行在 tokio 工作线程上，直接调用会触发 `Must only be used from the main thread` 崩溃；Windows 上同步命令里建窗
+会死锁（wry#583），所以命令保持 `async`。两者用 `run_on_main(app, f)` 统一：macOS 经 `app.run_on_main_thread`
++ `sync_channel` 投递到主线程并等待结果，其他平台直接调用。
+
+主窗口关闭时会一并关闭悬浮球与大屏层窗口，应用正常退出。
 
 ## 开发与验证
 
 ```bash
-node build.mjs        # 生成 web/index.html、web/bar.html、点到为止.html
+node build.mjs        # 生成 web/index.html、web/orb.html、web/stage.html、点到为止.html
 ```
 
-没有 Rust 环境时也可以单独验证前端：用浏览器打开 `web/bar.html`（悬浮条）与 `web/index.html`（主窗口），
-或起一个本地静态服务让两个页面同源，即可看到真实的跨窗口同步。
+没有 Rust 环境时也可以单独验证前端：用浏览器打开 `web/orb.html`（悬浮球）、`web/stage.html`（大屏层）与
+`web/index.html`（主窗口），或起一个本地静态服务让页面同源，即可看到真实的跨窗口同步。
+`window.__TAURI__` 被模拟时页面会走桌面逻辑，便于自动化测试。
 
 ## 发版
 

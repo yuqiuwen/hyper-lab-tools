@@ -6,7 +6,7 @@
 
 | 目录 | 工具 | 形态 | 说明 |
 | --- | --- | --- | --- |
-| `tools/diandao-weizhi/` | **点到为止** | 单文件网页 + Tauri 桌面版（Windows / macOS） | 离线课堂互动工具：随机点名（随便点）、课堂计时、随机分组、课堂便签、名单与考勤。桌面版带置顶悬浮条，讲 PPT 全屏放映时也能点名、计时。 |
+| `tools/diandao-weizhi/` | **点到为止** | 单文件网页 + Tauri 桌面版（Windows / macOS） | 离线课堂互动工具：随机点名（随便点）、课堂计时、随机分组、课堂便签、名单与考勤。桌面版带贴边悬浮球，讲 PPT 全屏放映时也能点名、计时，结果直接大屏展示。 |
 
 ## 云端打包（GitHub Actions）
 
@@ -28,7 +28,7 @@
 ## 本地构建（可选）
 
 ```bash
-# 1. 生成网页资源（web/index.html、web/bar.html 以及单文件版 点到为止.html）
+# 1. 生成网页资源（web/index.html、web/orb.html、web/stage.html 以及单文件版 点到为止.html）
 cd tools/diandao-weizhi && node build.mjs
 
 # 2. 打包桌面版（需要 Rust 工具链、Node.js 与 Tauri CLI）

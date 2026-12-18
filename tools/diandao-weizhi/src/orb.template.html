@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>点到为止 · 悬浮球</title>
+<meta name="app-version" content="/*__APP_VERSION__*/">
+<style>/*__INLINE_CSS__*/</style>
+</head>
+<body class="orb-body" data-edge="right" data-timer="idle">
+<div id="orb" class="orb-root">
+  <button id="orb-handle" class="orb-handle" type="button" title="点到为止 · 展开悬浮球" aria-label="展开悬浮球">
+    <span class="orb-handle-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6Q13.2 10.8 21.4 12Q13.2 13.2 12 21.4Q10.8 13.2 2.6 12Q10.8 10.8 12 2.6Z"/></svg>
+    </span>
+  </button>
+  <div id="orb-panel" class="orb-panel" data-tauri-drag-region title="按住空白处拖动，松手自动贴边">
+    <svg class="orb-ring" viewBox="0 0 208 208" aria-hidden="true">
+      <circle class="orb-ring-track" cx="104" cy="104" r="100"/>
+      <circle id="orb-ring-bar" class="orb-ring-bar" cx="104" cy="104" r="100"/>
+    </svg>
+    <button id="orb-timer" class="orb-btn orb-sat orb-top" type="button">倒计时</button>
+    <button id="orb-group" class="orb-btn orb-sat orb-right" type="button">分组</button>
+    <button id="orb-undo" class="orb-btn orb-sat orb-left" type="button">撤回</button>
+    <button id="orb-draw" class="orb-btn orb-center" type="button">抽 1 人</button>
+  </div>
+</div>
+<script>window.__DIANDAO_ORB__ = true;</script>
+<script>/*__INLINE_JS__*/</script>
+</body>
+</html>

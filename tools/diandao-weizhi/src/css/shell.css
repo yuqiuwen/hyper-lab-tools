@@ -333,6 +333,6 @@
   .cd-plus, .cd-reset { padding: 0 13px; }
 }
 
-/* ============ 桌面版专属：顶栏悬浮条入口（浏览器打开时隐藏） ============ */
+/* ============ 桌面版专属：顶栏悬浮球入口（浏览器打开时隐藏） ============ */
 .tb-bar-btn { display: none; }
 body.is-desktop .tb-bar-btn { display: inline-flex; }

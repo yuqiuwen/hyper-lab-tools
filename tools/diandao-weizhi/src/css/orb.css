@@ -1,0 +1,118 @@
+/* ============ 贴边悬浮球：透明小窗专用样式 ============
+ * 只作用于 orb.html（body.orb-body），与主界面共用 base.css 的设计令牌。
+ * 窗口尺寸由 Rust 控制：收起时 28×56（半圆把手），展开时 208×208（圆形遥控器），
+ * 内容按 100vw×100vh 铺满；透明区域不画任何底色。
+ */
+html, body.orb-body {
+  margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+  background: transparent !important;
+}
+body.orb-body {
+  font-family: var(--font); color: var(--ink);
+  user-select: none; -webkit-user-select: none; -webkit-font-smoothing: antialiased;
+  cursor: default;
+}
+.orb-root { position: relative; width: 100vw; height: 100vh; }
+
+/* ---------- 收起态：贴边的半圆把手 ---------- */
+.orb-handle {
+  position: absolute; top: 0; width: 28px; height: 56px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; outline: none;
+  background: linear-gradient(135deg, #fe9b60, #f4803e);
+  transition: opacity .12s ease, filter .14s ease, background .25s ease;
+  -webkit-app-region: no-drag;
+}
+body[data-edge="left"] .orb-handle { left: 0; border-radius: 0 28px 28px 0; box-shadow: 4px 0 14px -6px rgba(28, 32, 39, .38); }
+body[data-edge="right"] .orb-handle { right: 0; border-radius: 28px 0 0 28px; box-shadow: -4px 0 14px -6px rgba(28, 32, 39, .38); }
+.orb-handle:hover { filter: brightness(1.07); }
+.orb-handle-logo { display: inline-flex; pointer-events: none; }
+.orb-handle-logo svg { width: 15px; height: 15px; display: block; }
+/* 计时中：把手跟着变蓝 / 最后 10 秒变珊瑚红 / 暂停变灰蓝，收起时也能看出计时状态 */
+body[data-timer="running"] .orb-handle { background: linear-gradient(135deg, #6cb6ea, #2f7fbe); }
+body[data-timer="urgent"] .orb-handle { background: linear-gradient(135deg, #f27b8f, #e64763); }
+body[data-timer="paused"] .orb-handle { background: linear-gradient(135deg, #a9b1bd, #7f8896); }
+
+/* ---------- 展开态：圆形遥控器 ---------- */
+.orb-panel {
+  position: absolute; inset: 0; border-radius: 50%;
+  background: var(--surface-solid);
+  /* 用内阴影画 1px 描边而不是 border：否则绝对定位的按钮会被描边整体挤偏 1px */
+  box-shadow: inset 0 0 0 1px var(--border-strong), 0 12px 30px -10px rgba(28, 32, 39, .40), 0 2px 8px rgba(28, 32, 39, .16);
+  opacity: 0; transform: scale(.5); pointer-events: none;
+  transition: opacity .14s ease, transform .2s cubic-bezier(.2, .9, .3, 1.12);
+  cursor: grab;
+}
+body[data-edge="left"] .orb-panel { transform-origin: left center; }
+body[data-edge="right"] .orb-panel { transform-origin: right center; }
+.orb-panel:active { cursor: grabbing; }
+.orb-root.expanded .orb-panel { opacity: 1; transform: none; pointer-events: auto; }
+.orb-root.expanded .orb-handle { opacity: 0; pointer-events: none; }
+
+/* 外圈计时进度环：计时运行 / 暂停时显示，不挡鼠标（点击落到面板上仍是拖动） */
+.orb-ring {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  transform: rotate(-90deg); pointer-events: none;
+  opacity: 0; transition: opacity .2s ease;
+}
+.orb-root.timer-on .orb-ring { opacity: 1; }
+.orb-ring-track { fill: none; stroke: var(--surface-3); stroke-width: 4; }
+.orb-ring-bar {
+  fill: none; stroke: var(--blue); stroke-width: 4; stroke-linecap: round;
+  stroke-dasharray: 628.319; stroke-dashoffset: 0;
+  transition: stroke .25s ease;
+}
+.orb-root.urgent .orb-ring-bar { stroke: var(--coral); }
+.orb-root.paused .orb-ring-bar { stroke: var(--ink-faint); }
+
+/* 按钮：中央主按钮 + 上 / 右 / 左三枚小圆（下方留给拖动区域） */
+.orb-btn {
+  position: absolute; padding: 0; margin: 0; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  white-space: nowrap; outline: none;
+  transition: transform .12s ease, filter .12s ease, background .18s ease, color .18s ease;
+  -webkit-app-region: no-drag;
+}
+.orb-btn:active:not(:disabled) { transform: scale(.94); }
+.orb-btn:disabled { opacity: .4; cursor: default; }
+
+.orb-center {
+  left: 50%; top: 50%; width: 74px; height: 74px; margin: -37px 0 0 -37px;
+  font-size: 15px; font-weight: 750; letter-spacing: .01em; color: #fff;
+  background: linear-gradient(135deg, #fe9b60, #f4803e);
+  box-shadow: 0 8px 18px -8px rgba(244, 128, 62, .8);
+}
+.orb-center:hover:not(:disabled) { filter: brightness(1.05); }
+.orb-center.reset {
+  background: var(--surface-2); color: var(--ink); box-shadow: none;
+  border: 1px solid var(--border-strong);
+}
+.orb-center.flash {
+  background: linear-gradient(135deg, #9a70f8, #7b4bf0);
+  box-shadow: 0 8px 18px -8px rgba(123, 75, 240, .7);
+}
+.orb-center.warn { background: var(--coral); box-shadow: none; font-size: 13px; }
+
+.orb-sat { width: 54px; height: 54px; font-size: 12px; font-weight: 600; }
+.orb-top {
+  left: 77px; top: 7px;
+  background: var(--blue-wash); color: var(--blue-deep); border: 1px solid var(--blue-ring);
+}
+.orb-top:hover { filter: brightness(.97); }
+.orb-root.timer-on .orb-top {
+  background: var(--blue-fill); color: var(--on-blue); border-color: transparent;
+}
+.orb-right {
+  left: 147px; top: 77px;
+  background: var(--purple-soft); color: var(--purple-strong); border: 1px solid var(--purple-ring);
+}
+.orb-left {
+  left: 7px; top: 77px;
+  background: var(--surface-2); color: var(--ink-soft); border: 1px solid var(--border-strong);
+}
+.orb-right:hover, .orb-left:hover { filter: brightness(.96); }
+
+/* 减少动效：不做缩放过渡 */
+@media (prefers-reduced-motion: reduce) {
+  .orb-panel, .orb-btn, .orb-handle, .orb-ring { transition-duration: .01ms; }
+}

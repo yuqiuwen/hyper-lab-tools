@@ -1,21 +1,61 @@
 // 点到为止 · 桌面版（Tauri v2）
 //
-// 主窗口加载完整课堂工具（web/index.html）；悬浮条是独立的无边框置顶小窗（web/bar.html），
-// 让老师在 PPT 全屏放映时也能点名、计时。两个窗口共用同一份本地数据（同源 localStorage），
-// 写入后通过 Tauri 事件互相通知刷新。
+// 窗口：
+//   - main ：完整课堂工具（web/index.html）
+//   - orb  ：贴边悬浮球（web/orb.html）。透明无边框置顶小窗：收起时是贴在屏幕左/右边缘的
+//            半圆把手（28×56），悬停或点击展开成圆形遥控器（208×208）；拖动松手后自动吸附到
+//            最近的左/右屏幕边缘。
+//   - stage：大屏展示层（web/stage.html）。覆盖整块屏幕的透明、点击穿透窗口，浮在 PPT 全屏
+//            之上显示抽中结果 / 大号倒计时。
 //
-// 平台差异：
-//   - Windows：悬浮条加 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST，
-//     点击不抢焦点、不进任务栏；并定时重新置顶，避免被 PPT 放映窗口压下去。
-//   - macOS：悬浮条窗口转成 NSPanel（tauri-nspanel），设 NSWindowStyleMaskNonActivatingPanel、
-//     NSStatusWindowLevel 与 FullScreenAuxiliary | CanJoinAllSpaces，可浮在其他应用的全屏 Space 上。
+// 线程模型（两端相反，别改回去）：
+//   - macOS：AppKit（建窗、setLevel、NSPanel 等）只能在主线程调用。async 命令跑在 tokio
+//     工作线程上，直接调 AppKit 会触发 "Must only be used from the main thread" 并让整个
+//     应用立刻退出（SIGTRAP）。所以 macOS 的窗口操作一律经 run_on_main 投递主线程。
+//   - Windows：同步命令里建窗会死锁（wry#583），命令必须保持 async 在工作线程建窗。
+//
+// 平台处理：
+//   - Windows：orb / stage 加 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST，
+//     点击不抢焦点、不进任务栏；后台线程每 1.5 秒重新置顶，避免被 PPT 放映窗口压下去。
+//   - macOS：orb / stage 转成 NSPanel（tauri-nspanel），NSStatusWindowLevel +
+//     NSWindowStyleMaskNonActivatingPanel + FullScreenAuxiliary | CanJoinAllSpaces，
+//     可浮在其他应用的全屏 Space 上且点击不激活本应用。
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 
-const BAR_LABEL: &str = "bar";
-const BAR_W: f64 = 680.0;
-const BAR_H: f64 = 164.0;
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+
+const ORB_LABEL: &str = "orb";
+const STAGE_LABEL: &str = "stage";
+
+/// 圆形遥控器展开后的窗口边长（逻辑像素，与 orb.css 的 208×208 对应）
+const ORB_EXPANDED: f64 = 208.0;
+/// 收起时的半圆把手尺寸（逻辑像素，与 orb.css 对应）
+const ORB_COLLAPSED_W: f64 = 28.0;
+const ORB_COLLAPSED_H: f64 = 56.0;
+/// 悬浮球被拖动后，多久没有新的移动事件就认为松手、执行边缘吸附（毫秒）
+const SNAP_DELAY_MS: u64 = 260;
+/// NSStatusWindowLevel = 25：高于普通全屏窗口，低于屏幕保护层
+const PANEL_LEVEL: i32 = 25;
+/// NSWindowStyleMaskNonActivatingPanel = 1 << 7：点击面板不激活本应用，PPT 保持焦点
+const STYLE_NONACTIVATING_PANEL: i32 = 1 << 7;
+
+/// 悬浮球运行时状态
+#[derive(Default)]
+struct OrbRuntime {
+    /// 当前是否处于展开状态（只有展开时才允许拖动与吸附）
+    expanded: AtomicBool,
+    /// 每次窗口移动自增；防抖线程发现值没变才执行吸附
+    move_gen: AtomicU64,
+}
+
+/// 大屏层当前要显示的内容：悬浮球写入，stage 页面加载完成后主动来取，之后靠事件更新
+struct StageState(Mutex<Option<serde_json::Value>>);
 
 fn main() {
     #[allow(unused_mut)]
@@ -27,15 +67,35 @@ fn main() {
     }
 
     builder
-        .invoke_handler(tauri::generate_handler![toggle_bar, show_bar, hide_bar])
+        .manage(OrbRuntime::default())
+        .manage(StageState(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![
+            toggle_orb,
+            show_orb,
+            hide_orb,
+            orb_layout,
+            stage_show,
+            stage_ready,
+            stage_hide
+        ])
         .on_window_event(|window, event| {
-            // 主窗口关闭时一并关闭悬浮条，否则应用会残留一个看不见的窗口退不干净
-            if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { .. } = event {
-                    if let Some(bar) = window.app_handle().get_webview_window(BAR_LABEL) {
-                        let _ = bar.close();
+            let app = window.app_handle();
+            match event {
+                tauri::WindowEvent::CloseRequested { .. } if window.label() == "main" => {
+                    // 主窗口关闭时一并关闭悬浮球与大屏层，否则应用会残留看不见的窗口退不干净
+                    for label in [ORB_LABEL, STAGE_LABEL] {
+                        if let Some(w) = app.get_webview_window(label) {
+                            let _ = w.close();
+                        }
                     }
                 }
+                tauri::WindowEvent::Moved(_) if window.label() == ORB_LABEL => {
+                    // 悬浮球被拖动（原生拖动会持续产生 Moved 事件）：松手后吸附到最近的左右边缘
+                    if app.state::<OrbRuntime>().expanded.load(Ordering::SeqCst) {
+                        schedule_snap(app.clone());
+                    }
+                }
+                _ => {}
             }
         })
         .setup(|app| {
@@ -54,32 +114,65 @@ fn main() {
 }
 
 /* ---------- 命令：供前端通过 window.__TAURI__.core.invoke 调用 ---------- */
-/* 线程模型（两端相反，别改回去）：
- *   - macOS：AppKit（建窗、setLevel、NSPanel 等）只能在主线程调用。async 命令跑在
- *     tokio 工作线程上，直接调 AppKit 会触发 "Must only be used from the main thread"
- *     并让整个应用立刻退出（SIGTRAP）。所以 macOS 一律投递到主线程执行。
- *   - Windows：同步命令里建窗会死锁（wry#583），命令必须保持 async 在工作线程建窗。 */
 
 #[tauri::command]
-async fn toggle_bar(app: AppHandle) -> Result<(), String> {
-    run_on_main(app, |a| toggle_bar_inner(a))
+async fn toggle_orb(app: AppHandle) -> Result<(), String> {
+    run_on_main(app, |a| toggle_orb_inner(a))
 }
 
 #[tauri::command]
-async fn show_bar(app: AppHandle) -> Result<(), String> {
-    run_on_main(app, |a| show_bar_inner(a))
+async fn show_orb(app: AppHandle) -> Result<(), String> {
+    run_on_main(app, |a| show_orb_inner(a))
 }
 
 #[tauri::command]
-async fn hide_bar(app: AppHandle) -> Result<(), String> {
-    run_on_main(app, |a| hide_bar_inner(a))
+async fn hide_orb(app: AppHandle) -> Result<(), String> {
+    run_on_main(app, |a| hide_orb_inner(a))
+}
+
+/// 调整悬浮球窗口大小与位置（收起半圆 / 展开圆盘），返回吸附后的实际位置
+#[tauri::command]
+async fn orb_layout(
+    app: AppHandle,
+    expanded: bool,
+    edge: String,
+    center_y: Option<f64>,
+) -> Result<serde_json::Value, String> {
+    run_on_main(app, move |a| apply_orb_layout(a, expanded, &edge, center_y))
+}
+
+/// 显示大屏层并展示内容；payload 会同时存档，供刚创建的 stage 页面加载后主动拉取
+#[tauri::command]
+async fn stage_show(app: AppHandle, payload: serde_json::Value) -> Result<(), String> {
+    run_on_main(app, move |a| {
+        *a.state::<StageState>().0.lock().unwrap() = Some(payload.clone());
+        show_stage(a)?;
+        let _ = a.emit("diandao-stage", &payload);
+        Ok(())
+    })
+}
+
+/// stage 页面初始化时拉取最近一次要展示的内容（首次创建窗口时事件可能先于监听注册）
+#[tauri::command]
+fn stage_ready(app: AppHandle) -> Option<serde_json::Value> {
+    app.state::<StageState>().0.lock().unwrap().clone()
+}
+
+#[tauri::command]
+async fn stage_hide(app: AppHandle) -> Result<(), String> {
+    run_on_main(app, |a| {
+        // 收起后清空待显示内容：stage 页面之后重新创建时不会把旧结果再弹出来
+        *a.state::<StageState>().0.lock().unwrap() = None;
+        hide_stage(a)
+    })
 }
 
 /// macOS：把窗口操作投递到主线程执行，并等待结果返回给前端
 #[cfg(target_os = "macos")]
-fn run_on_main<F>(app: AppHandle, f: F) -> Result<(), String>
+fn run_on_main<T, F>(app: AppHandle, f: F) -> Result<T, String>
 where
-    F: FnOnce(&AppHandle) -> Result<(), String> + Send + 'static,
+    T: Send + 'static,
+    F: FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
 {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     // 先克隆一份给闭包用：run_on_main_thread 调用期间会借用 app，不能直接把 app move 进闭包
@@ -93,46 +186,48 @@ where
 
 /// 其他平台（Windows 等）：就在当前工作线程执行，避免主线程阻塞死锁
 #[cfg(not(target_os = "macos"))]
-fn run_on_main<F>(app: AppHandle, f: F) -> Result<(), String>
+fn run_on_main<T, F>(app: AppHandle, f: F) -> Result<T, String>
 where
-    F: FnOnce(&AppHandle) -> Result<(), String>,
+    F: FnOnce(&AppHandle) -> Result<T, String>,
 {
     f(&app)
 }
 
-fn toggle_bar_inner(app: &AppHandle) -> Result<(), String> {
-    if let Some(bar) = app.get_webview_window(BAR_LABEL) {
-        if bar.is_visible().unwrap_or(false) {
-            hide_bar_window(app, &bar).map_err(|e| e.to_string())?;
+/* ---------- 悬浮球：开关 ---------- */
+
+fn toggle_orb_inner(app: &AppHandle) -> Result<(), String> {
+    if let Some(orb) = app.get_webview_window(ORB_LABEL) {
+        if orb.is_visible().unwrap_or(false) {
+            hide_orb_window(app, &orb).map_err(|e| e.to_string())?;
         } else {
-            show_bar_window(app, &bar).map_err(|e| e.to_string())?;
+            show_orb_window(app, &orb).map_err(|e| e.to_string())?;
         }
         return Ok(());
     }
-    create_bar(app).map_err(|e| e.to_string())
+    create_orb(app).map_err(|e| e.to_string())
 }
 
-fn show_bar_inner(app: &AppHandle) -> Result<(), String> {
-    if let Some(bar) = app.get_webview_window(BAR_LABEL) {
-        show_bar_window(app, &bar).map_err(|e| e.to_string())?;
+fn show_orb_inner(app: &AppHandle) -> Result<(), String> {
+    if let Some(orb) = app.get_webview_window(ORB_LABEL) {
+        show_orb_window(app, &orb).map_err(|e| e.to_string())?;
         return Ok(());
     }
-    create_bar(app).map_err(|e| e.to_string())
+    create_orb(app).map_err(|e| e.to_string())
 }
 
-fn hide_bar_inner(app: &AppHandle) -> Result<(), String> {
-    if let Some(bar) = app.get_webview_window(BAR_LABEL) {
-        hide_bar_window(app, &bar).map_err(|e| e.to_string())?;
+fn hide_orb_inner(app: &AppHandle) -> Result<(), String> {
+    if let Some(orb) = app.get_webview_window(ORB_LABEL) {
+        hide_orb_window(app, &orb).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-/* ---------- 悬浮条窗口 ---------- */
+/* ---------- 悬浮球：窗口创建、布局、拖动吸附 ---------- */
 
-fn create_bar(app: &AppHandle) -> tauri::Result<()> {
-    let win = WebviewWindowBuilder::new(app, BAR_LABEL, WebviewUrl::App("bar.html".into()))
-        .title("点到为止 · 悬浮条")
-        .inner_size(BAR_W, BAR_H)
+fn create_orb(app: &AppHandle) -> tauri::Result<()> {
+    let win = WebviewWindowBuilder::new(app, ORB_LABEL, WebviewUrl::App("orb.html".into()))
+        .title("点到为止")
+        .inner_size(ORB_COLLAPSED_W, ORB_COLLAPSED_H)
         .decorations(false)
         .resizable(false)
         .maximizable(false)
@@ -140,55 +235,24 @@ fn create_bar(app: &AppHandle) -> tauri::Result<()> {
         .always_on_top(true)
         .skip_taskbar(true)
         .shadow(false)
+        .transparent(true)
         .focused(false)
         .visible(false)
         .build()?;
-    place_bar(&win);
-    configure_bar(&win);
-    show_bar_window(app, &win)?;
+    configure_orb(&win);
+    // 先放到右边缘中部；前端读到上次保存的位置后会立刻再调一次 orb_layout 校正
+    let _ = apply_orb_layout(app, false, "right", None);
+    show_orb_window(app, &win)?;
     Ok(())
 }
 
-/// 首次创建时放到主屏底部居中、任务栏 / Dock 上方一点的位置
-fn place_bar(win: &WebviewWindow) {
-    if let Ok(Some(monitor)) = win.primary_monitor() {
-        let scale = monitor.scale_factor();
-        if scale <= 0.0 {
-            return;
-        }
-        let size = monitor.size();
-        let w = size.width as f64 / scale;
-        let h = size.height as f64 / scale;
-        let x = ((w - BAR_W) / 2.0).max(0.0);
-        let y = (h - BAR_H - 96.0).max(0.0);
-        let _ = win.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(x, y)));
-    }
-}
-
 #[allow(deprecated)]
-fn configure_bar(win: &WebviewWindow) {
+fn configure_orb(win: &WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
-        // tauri-nspanel 的 cocoa 依赖在新版 cocoa 里标了 deprecated，但 API 仍可用，这里静音警告
-        #[allow(deprecated)]
-        use tauri_nspanel::cocoa::appkit::NSWindowCollectionBehavior;
         use tauri_nspanel::WebviewWindowExt;
         if let Ok(panel) = win.to_panel() {
-            // NSStatusWindowLevel = 25：高于普通全屏窗口，低于屏幕保护层
-            panel.set_level(25);
-            // NSWindowStyleMaskNonActivatingPanel = 1 << 7：点击悬浮条不激活本应用，PPT 保持焦点
-            panel.set_style_mask(1 << 7);
-            // 允许出现在其他应用的全屏 Space 上（Keynote / PowerPoint 放映时仍可见）
-            panel.set_collection_behaviour(
-                NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenAuxiliary
-                    | NSWindowCollectionBehavior::NSWindowCollectionBehaviorCanJoinAllSpaces,
-            );
-            panel.set_hides_on_deactivate(false);
-            panel.set_becomes_key_only_if_needed(true);
-            panel.set_floating_panel(true);
-            panel.set_has_shadow(true);
-            // 悬浮条只是隐藏复用，不主动 close；保持 false 避免关闭时与 Rust 侧引用重复释放
-            panel.set_released_when_closed(false);
+            setup_panel(&panel, false);
         }
     }
     #[cfg(windows)]
@@ -201,42 +265,272 @@ fn configure_bar(win: &WebviewWindow) {
     }
 }
 
-fn show_bar_window(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
+/// macOS：把悬浮球 / 大屏层窗口转成「不激活应用的置顶面板」，可浮在其他应用的全屏 Space 上
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+fn setup_panel(panel: &tauri_nspanel::Panel, with_shadow: bool) {
+    use tauri_nspanel::cocoa::appkit::NSWindowCollectionBehavior;
+    panel.set_level(PANEL_LEVEL);
+    panel.set_style_mask(STYLE_NONACTIVATING_PANEL);
+    panel.set_collection_behaviour(
+        NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenAuxiliary
+            | NSWindowCollectionBehavior::NSWindowCollectionBehaviorCanJoinAllSpaces,
+    );
+    panel.set_hides_on_deactivate(false);
+    panel.set_becomes_key_only_if_needed(true);
+    panel.set_floating_panel(true);
+    panel.set_opaque(false);
+    panel.set_has_shadow(with_shadow);
+    // 悬浮球 / 大屏层只隐藏复用，不主动 close；保持 false 避免关闭时与 Rust 侧引用重复释放
+    panel.set_released_when_closed(false);
+}
+
+/// 按屏幕边缘与竖直中心位置摆放悬浮球窗口。
+/// edge: "left" / "right"；center_y: 相对所在屏幕顶部的逻辑像素（None 表示屏幕竖直居中）。
+fn apply_orb_layout(
+    app: &AppHandle,
+    expanded: bool,
+    edge: &str,
+    center_y: Option<f64>,
+) -> Result<serde_json::Value, String> {
+    let win = app
+        .get_webview_window(ORB_LABEL)
+        .ok_or_else(|| "orb window missing".to_string())?;
+    let edge = if edge == "left" { "left" } else { "right" };
+    let mon = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.primary_monitor().ok().flatten())
+        .ok_or_else(|| "no monitor".to_string())?;
+    let scale = mon.scale_factor();
+    if scale <= 0.0 {
+        return Err("invalid scale factor".into());
+    }
+    let mpos = mon.position();
+    let msize = mon.size();
+
+    let (lw, lh) = if expanded {
+        (ORB_EXPANDED, ORB_EXPANDED)
+    } else {
+        (ORB_COLLAPSED_W, ORB_COLLAPSED_H)
+    };
+    let pw = (lw * scale).round().max(1.0) as u32;
+    let ph = (lh * scale).round().max(1.0) as u32;
+
+    let mon_h_logical = msize.height as f64 / scale;
+    let cy_logical = center_y.unwrap_or(mon_h_logical / 2.0);
+    let cy_phys = cy_logical * scale;
+    let min_cy = mpos.y as f64 + ph as f64 / 2.0;
+    let max_cy = mpos.y as f64 + msize.height as f64 - ph as f64 / 2.0;
+    let cy_clamped = if max_cy >= min_cy {
+        cy_phys.clamp(min_cy, max_cy)
+    } else {
+        mpos.y as f64 + msize.height as f64 / 2.0
+    };
+
+    let x = if edge == "left" {
+        mpos.x
+    } else {
+        mpos.x + msize.width as i32 - pw as i32
+    };
+    let y = (cy_clamped - ph as f64 / 2.0).round() as i32;
+
+    app.state::<OrbRuntime>()
+        .expanded
+        .store(expanded, Ordering::SeqCst);
+    win.set_size(PhysicalSize::new(pw, ph))
+        .map_err(|e| e.to_string())?;
+    win.set_position(PhysicalPosition::new(x, y))
+        .map_err(|e| e.to_string())?;
+
+    let actual_cy = ((y as f64 + ph as f64 / 2.0) - mpos.y as f64) / scale;
+    Ok(serde_json::json!({
+        "edge": edge,
+        "centerY": actual_cy,
+        "expanded": expanded,
+    }))
+}
+
+/// 拖动防抖：每次移动都自增代号并起一个短睡眠线程，只有最后安静下来的那一次才执行吸附
+fn schedule_snap(app: AppHandle) {
+    let generation = app.state::<OrbRuntime>().move_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let app_bg = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(SNAP_DELAY_MS));
+        if app_bg.state::<OrbRuntime>().move_gen.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let app_main = app_bg.clone();
+        let _ = app_bg.run_on_main_thread(move || {
+            if let Err(e) = snap_orb(&app_main) {
+                eprintln!("orb snap failed: {e}");
+            }
+        });
+    });
+}
+
+/// 把展开中的悬浮球贴到最近的左 / 右屏幕边缘，并把新的边缘与中心位置广播给前端保存
+fn snap_orb(app: &AppHandle) -> Result<(), String> {
+    let win = app
+        .get_webview_window(ORB_LABEL)
+        .ok_or_else(|| "orb window missing".to_string())?;
+    let Some(mon) = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.primary_monitor().ok().flatten())
+    else {
+        return Ok(());
+    };
+    let scale = mon.scale_factor();
+    if scale <= 0.0 {
+        return Ok(());
+    }
+    let mpos = mon.position();
+    let msize = mon.size();
+    let pos = win.outer_position().map_err(|e| e.to_string())?;
+    let size = win.outer_size().map_err(|e| e.to_string())?;
+
+    let win_w = (ORB_EXPANDED * scale).round() as i32;
+    let win_h = win_w;
+    let center_x = pos.x as f64 + size.width as f64 / 2.0;
+    let mid_x = mpos.x as f64 + msize.width as f64 / 2.0;
+    let edge = if center_x < mid_x { "left" } else { "right" };
+    let target_x = if edge == "left" {
+        mpos.x
+    } else {
+        mpos.x + msize.width as i32 - win_w
+    };
+    let center_y_phys = pos.y as f64 + size.height as f64 / 2.0;
+    let min_y = mpos.y as f64;
+    let max_y = mpos.y as f64 + msize.height as f64 - win_h as f64;
+    let target_y = (center_y_phys - win_h as f64 / 2.0)
+        .clamp(min_y, max_y.max(min_y))
+        .round() as i32;
+
+    if (pos.x - target_x).abs() > 1 || (pos.y - target_y).abs() > 1 {
+        win.set_position(PhysicalPosition::new(target_x, target_y))
+            .map_err(|e| e.to_string())?;
+    }
+
+    let center_y_logical = ((target_y as f64 + win_h as f64 / 2.0) - mpos.y as f64) / scale;
+    let _ = app.emit(
+        "orb-snapped",
+        serde_json::json!({ "edge": edge, "centerY": center_y_logical }),
+    );
+    Ok(())
+}
+
+fn show_orb_window(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
         use tauri_nspanel::ManagerExt;
-        if let Ok(panel) = app.get_webview_panel(BAR_LABEL) {
+        if let Ok(panel) = app.get_webview_panel(ORB_LABEL) {
             // orderFrontRegardless：不激活应用也能显示
             panel.order_front_regardless();
             return Ok(());
         }
-        let _ = app;
-        win.show()
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        win.show()?;
-        #[cfg(windows)]
-        apply_windows_overlay(win);
-        Ok(())
-    }
+    let _ = app;
+    win.show()?;
+    #[cfg(windows)]
+    apply_windows_overlay(win);
+    Ok(())
 }
 
-fn hide_bar_window(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
+fn hide_orb_window(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
         use tauri_nspanel::ManagerExt;
-        if let Ok(panel) = app.get_webview_panel(BAR_LABEL) {
+        if let Ok(panel) = app.get_webview_panel(ORB_LABEL) {
             panel.order_out(None);
             return Ok(());
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-    }
+    let _ = app;
     win.hide()
+}
+
+/* ---------- 大屏展示层 ---------- */
+
+fn create_stage(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let win = WebviewWindowBuilder::new(app, STAGE_LABEL, WebviewUrl::App("stage.html".into()))
+        .title("点到为止")
+        .inner_size(800.0, 600.0)
+        .decorations(false)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .transparent(true)
+        .focused(false)
+        .visible(false)
+        .build()?;
+    #[cfg(target_os = "macos")]
+    {
+        use tauri_nspanel::WebviewWindowExt;
+        if let Ok(panel) = win.to_panel() {
+            setup_panel(&panel, false);
+        }
+    }
+    #[cfg(windows)]
+    {
+        apply_windows_overlay(&win);
+    }
+    Ok(win)
+}
+
+fn show_stage(app: &AppHandle) -> Result<(), String> {
+    let win = match app.get_webview_window(STAGE_LABEL) {
+        Some(w) => w,
+        None => create_stage(app).map_err(|e| e.to_string())?,
+    };
+    // 覆盖悬浮球所在的那块屏幕
+    let orb_mon = app
+        .get_webview_window(ORB_LABEL)
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    if let Some(mon) = orb_mon {
+        let p = mon.position();
+        let s = mon.size();
+        let _ = win.set_position(PhysicalPosition::new(p.x, p.y));
+        let _ = win.set_size(PhysicalSize::new(s.width, s.height));
+    }
+    // 大屏层只展示不接收点击：鼠标事件穿透到下面的 PPT，悬浮球仍然可点
+    let _ = win.set_ignore_cursor_events(true);
+    #[cfg(target_os = "macos")]
+    {
+        use tauri_nspanel::ManagerExt;
+        if let Ok(panel) = app.get_webview_panel(STAGE_LABEL) {
+            panel.order_front_regardless();
+            return Ok(());
+        }
+    }
+    win.show().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        apply_windows_overlay(&win);
+        let _ = win.set_ignore_cursor_events(true);
+    }
+    Ok(())
+}
+
+fn hide_stage(app: &AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(STAGE_LABEL) {
+        #[cfg(target_os = "macos")]
+        {
+            use tauri_nspanel::ManagerExt;
+            if let Ok(panel) = app.get_webview_panel(STAGE_LABEL) {
+                panel.order_out(None);
+                return Ok(());
+            }
+        }
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /* ---------- Windows：无边框置顶、不抢焦点 ---------- */
@@ -248,16 +542,18 @@ fn apply_windows_overlay(win: &WebviewWindow) {
     }
 }
 
-/// PPT 进入放映时会新建一个置顶窗口，可能把悬浮条压在下面；
-/// 定时把悬浮条重新顶到最前（SWP_NOACTIVATE 不抢焦点）。
+/// PPT 进入放映时会新建一个置顶窗口，可能把悬浮球 / 大屏层压在下面；
+/// 定时把它们重新顶到最前（SWP_NOACTIVATE 不抢焦点）。先顶大屏层再顶悬浮球，保证球在最上面。
 #[cfg(windows)]
 fn spawn_topmost_keeper(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(1500));
-        if let Some(bar) = app.get_webview_window(BAR_LABEL) {
-            if bar.is_visible().unwrap_or(false) {
-                if let Ok(hwnd) = bar.hwnd() {
-                    win_overlay::raise(hwnd.0 as *mut std::ffi::c_void);
+        for label in [STAGE_LABEL, ORB_LABEL] {
+            if let Some(w) = app.get_webview_window(label) {
+                if w.is_visible().unwrap_or(false) {
+                    if let Ok(hwnd) = w.hwnd() {
+                        win_overlay::raise(hwnd.0 as *mut std::ffi::c_void);
+                    }
                 }
             }
         }

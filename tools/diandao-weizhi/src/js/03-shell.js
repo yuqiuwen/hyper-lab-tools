@@ -43,14 +43,14 @@ const App = {
     this.initDesktop();
   },
 
-  /* ---------- 桌面版：悬浮条入口与跨窗口同步 ---------- */
+  /* ---------- 桌面版：悬浮球入口与跨窗口同步 ---------- */
   initDesktop() {
     // 跨窗口同步：桌面版走 Tauri 事件，浏览器多标签页走 storage 事件，统一在这里注册
     DesktopBridge.onSync((info) => this.onPeerSync(info));
     if (!DesktopBridge.isDesktop()) return;
     document.body.classList.add('is-desktop');
     const barBtn = $('#tb-bar');
-    if (barBtn) barBtn.addEventListener('click', () => DesktopBridge.toggleBar());
+    if (barBtn) barBtn.addEventListener('click', () => DesktopBridge.toggleOrb());
   },
 
   /* 悬浮条窗口改动了同一份本地数据：重新读取并刷新当前页面 */
@@ -60,6 +60,7 @@ const App = {
     this.applyDisplaySettings();
     if (document.body.classList.contains('in-fate') && this.currentTool) FateDraw.syncFromStorage?.();
     if (document.body.classList.contains('in-countdown') && this.currentTool) Countdown.syncFromStorage?.();
+    if (document.body.classList.contains('in-group') && this.currentTool) GroupTool.syncFromStorage?.();
     this.setTopbar($('#tb-title').textContent, $('#tb-sub').textContent);
   },
 

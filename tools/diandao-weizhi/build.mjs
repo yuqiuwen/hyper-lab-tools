@@ -3,7 +3,8 @@
 // 产物：
 //   - 点到为止.html      单文件离线版（浏览器直接打开）
 //   - web/index.html     桌面壳主窗口页面（与单文件版内容一致）
-//   - web/bar.html       桌面壳悬浮条窗口页面
+//   - web/orb.html       桌面壳贴边悬浮球窗口页面（透明小窗）
+//   - web/stage.html     桌面壳大屏展示层页面（透明点击穿透覆盖层）
 import { readFileSync, writeFileSync, statSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -20,7 +21,8 @@ const favicon = 'data:image/svg+xml,' + encodeURIComponent(logoInline);
 const APP_VERSION = '1.0.0';
 
 const cssFiles = ['base.css', 'shell.css', 'console.css', 'roster.css', 'fate.css', 'group.css'];
-const barCssFiles = [...cssFiles, 'bar.css'];
+const orbCssFiles = ['base.css', 'orb.css'];
+const stageCssFiles = ['base.css', 'stage.css'];
 const jsFiles = [
   '00-util.js',
   '01-store.js',
@@ -33,7 +35,8 @@ const jsFiles = [
   '08-group.js',
   '09-console.js',
   '10-bridge.js',
-  '11-floatbar.js',
+  '11-orb.js',
+  '12-stage.js',
 ];
 
 function readCss(files) {
@@ -70,16 +73,19 @@ function fillTemplate(html, css, vendorJs) {
 }
 
 const mainHtml = readFileSync(path.join(src, 'index.template.html'), 'utf8');
-const barHtml = readFileSync(path.join(src, 'bar.template.html'), 'utf8');
+const orbHtml = readFileSync(path.join(src, 'orb.template.html'), 'utf8');
+const stageHtml = readFileSync(path.join(src, 'stage.template.html'), 'utf8');
 
 const mainOut = fillTemplate(mainHtml, readCss(cssFiles), vendor);
-const barOut = fillTemplate(barHtml, readCss(barCssFiles), '');
+const orbOut = fillTemplate(orbHtml, readCss(orbCssFiles), '');
+const stageOut = fillTemplate(stageHtml, readCss(stageCssFiles), '');
 
 mkdirSync(webDir, { recursive: true });
 const outputs = [
   [path.join(__dirname, '点到为止.html'), mainOut],
   [path.join(webDir, 'index.html'), mainOut],
-  [path.join(webDir, 'bar.html'), barOut],
+  [path.join(webDir, 'orb.html'), orbOut],
+  [path.join(webDir, 'stage.html'), stageOut],
 ];
 for (const [dest, content] of outputs) {
   writeFileSync(dest, content, 'utf8');

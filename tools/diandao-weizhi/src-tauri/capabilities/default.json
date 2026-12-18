@@ -1,7 +1,11 @@
 {
   "identifier": "default",
-  "description": "主窗口与悬浮条窗口的默认权限：核心接口 + 拖拽悬浮条",
-  "windows": ["main", "bar"],
+  "description": "主窗口、悬浮球与大屏展示层的默认权限：核心接口 + 拖拽悬浮球",
+  "windows": [
+    "main",
+    "orb",
+    "stage"
+  ],
   "permissions": [
     "core:default",
     "core:event:default",
