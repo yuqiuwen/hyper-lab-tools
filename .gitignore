@@ -1,0 +1,9 @@
+.DS_Store
+Thumbs.db
+node_modules/
+
+# 构建产物（由 node build.mjs / tauri build 生成）
+tools/diandao-weizhi/web/
+tools/diandao-weizhi/点到为止.html
+tools/diandao-weizhi/src-tauri/target/
+tools/diandao-weizhi/src-tauri/gen/

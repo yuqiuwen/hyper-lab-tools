@@ -1,0 +1,131 @@
+/* ============ 随机分组 ============ */
+.gp-stage {
+  position: fixed; inset: 64px 0 0 0; z-index: 5;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 26px 28px 48px; overflow: auto;
+}
+.gp-bar {
+  width: min(760px, 100%);
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 14px; border-radius: 999px; flex-wrap: wrap;
+  background: var(--glass-bg); border: 1px solid var(--border);
+  backdrop-filter: blur(20px) saturate(150%); box-shadow: var(--glass-shadow);
+}
+.gp-bar-left, .gp-bar-right { display: flex; align-items: center; gap: 10px; }
+.gp-seg { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--surface-2); }
+.gp-mode {
+  min-height: 34px; padding: 7px 15px; border-radius: 999px; cursor: pointer;
+  font-size: var(--fs-sm); font-weight: 650; color: var(--ink-soft);
+  transition: background .16s, color .16s;
+}
+.gp-mode:hover { color: var(--ink); }
+.gp-mode.on { background: var(--purple-soft); color: var(--purple-strong); font-weight: 750; }
+.gp-stepper { display: flex; align-items: center; gap: 6px; }
+.gp-step {
+  width: 34px; height: 34px; border-radius: 50%; cursor: pointer; line-height: 1;
+  border: 1px solid var(--hairline); background: var(--surface-2); color: var(--ink-soft);
+  font-size: 17px; transition: border-color .15s, color .15s, background .15s;
+}
+.gp-step:hover { border-color: var(--purple-ring); color: var(--purple-strong); background: var(--purple-soft); }
+.gp-value {
+  min-width: 44px; text-align: center; font-size: 19px; font-weight: 800;
+  font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.gp-unit { font-size: var(--fs-sm); color: var(--ink-faint); margin-right: 4px; }
+/* 分组页主按钮：局部覆盖为分组紫（不动全局橙色主按钮） */
+.gp-gen.btn.primary {
+  height: 42px; padding: 0 22px; border-radius: 999px;
+  background: linear-gradient(135deg, var(--purple-fill), var(--purple-fill-strong));
+  color: var(--on-purple);
+  box-shadow: 0 8px 22px -6px var(--purple-ring), inset 0 1px 0 rgba(255,255,255,.22);
+}
+.gp-gen.btn.primary:hover { filter: brightness(1.05); }
+.gp-copy {
+  height: 42px; padding: 0 18px; border-radius: 999px;
+  background: transparent; color: var(--ink-soft);
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition: background .15s, color .15s, box-shadow .15s, transform .15s;
+}
+.gp-copy:hover { background: var(--purple-soft); color: var(--purple-strong); box-shadow: inset 0 0 0 1px var(--purple-ring); }
+
+.gp-summary {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 9px;
+  margin: 24px 0 18px; color: var(--ink-soft);
+  font-size: var(--fs-sm); font-weight: 600; text-align: center;
+}
+.gp-hint { color: var(--ink-faint); font-weight: 500; font-size: 12px; }
+.gp-hint::before { content: '·'; margin-right: 6px; }
+.gp-summary b { color: var(--purple-strong); font-weight: 800; }
+.gp-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--purple); box-shadow: 0 0 8px var(--purple-ring);
+}
+
+.gp-grid {
+  width: 100%;
+  display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start;
+  gap: 18px; padding-bottom: 24px;
+}
+.gp-card {
+  flex: 1 1 220px; max-width: 240px; min-width: 0;
+  position: relative; overflow: hidden;
+  padding: 18px 18px 20px; border-radius: 18px;
+  background: var(--glass-bg); border: 1px solid var(--border);
+  backdrop-filter: blur(14px); box-shadow: var(--glass-shadow);
+  transition: transform .18s, box-shadow .18s;
+  animation: gpIn .42s cubic-bezier(.22,1,.36,1) backwards;
+  animation-delay: calc(var(--i) * 45ms);
+}
+.gp-card:hover { transform: translateY(-2px); box-shadow: 0 16px 34px -14px var(--purple-ring); }
+.gp-card::before {
+  content: ''; position: absolute; top: 0; left: 18px; right: 18px; height: 2px;
+  background: linear-gradient(90deg, var(--purple), var(--purple-ring), transparent);
+  opacity: .7;
+}
+.gp-card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.gp-no { font-size: 18px; font-weight: 780; color: var(--ink); }
+.gp-count {
+  padding: 3px 9px; border-radius: 999px;
+  background: var(--purple-soft); color: var(--purple-strong);
+  font-size: 11px; font-weight: 700;
+}
+.gp-members { display: flex; flex-direction: column; gap: 9px; }
+.gp-member {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 11px; border-radius: 10px; text-align: left;
+  background: var(--surface-2); border: 1px solid transparent; cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.gp-member:hover { background: var(--purple-soft); border-color: var(--purple-ring); }
+.gp-member.leader { background: var(--purple-soft); border-color: var(--purple-ring); }
+.gp-member.leader .gp-idx { background: var(--purple-fill); color: var(--on-purple); }
+.gp-leader-tag {
+  flex: none; padding: 2px 8px; border-radius: 999px;
+  background: var(--purple-fill); color: var(--on-purple);
+  font-size: 11px; font-weight: 750; white-space: nowrap;
+}
+.gp-idx {
+  width: 24px; height: 24px; border-radius: 50%; flex: none;
+  display: grid; place-items: center; font-size: 11px; font-weight: 750;
+  background: var(--purple-soft); color: var(--purple-strong);
+}
+.gp-name { flex: 1; min-width: 0; font-size: 17px; font-weight: 650; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-sub { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--ink-faint); }
+@keyframes gpIn { from { opacity: 0; transform: translateY(12px) scale(.97); } to { opacity: 1; transform: none; } }
+
+.gp-empty { grid-column: 1 / -1; padding: 72px 20px; text-align: center; color: var(--ink-soft); }
+.gp-empty-icon {
+  width: 56px; height: 56px; border-radius: 50%; margin: 0 auto 16px;
+  display: grid; place-items: center;
+  background: var(--purple-soft); color: var(--purple-strong);
+  box-shadow: 0 0 0 8px var(--purple-ring);
+}
+.gp-empty-icon svg { width: 26px; height: 26px; display: block; }
+.gp-empty h2 { margin-bottom: 8px; font-size: 20px; font-weight: 750; color: var(--ink); }
+.gp-empty p { font-size: var(--fs-sm); }
+
+@media (max-width: 720px) {
+  .gp-bar { justify-content: center; border-radius: 20px; }
+  .gp-grid { gap: 12px; }
+  .gp-card { flex-basis: 160px; max-width: 100%; }
+}

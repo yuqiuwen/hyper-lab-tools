@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "点到为止",
+  "mainBinaryName": "diandao-weizhi",
+  "version": "1.0.0",
+  "identifier": "com.hyperlab.diandao",
+  "build": {
+    "frontendDist": "../web"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "点到为止",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 640,
+        "center": true,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "copyright": "© 2026 超文本实验室 · HyperLab",
+    "category": "Education",
+    "shortDescription": "点到为止 · 课堂互动工具",
+    "longDescription": "离线课堂互动工具：随机点名、课堂计时、随机分组、课堂便签。桌面版支持在 PPT 全屏放映时使用的置顶悬浮条。",
+    "windows": {
+      "nsis": {
+        "languages": [
+          "SimpChinese"
+        ],
+        "displayLanguageSelector": false
+      }
+    },
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}

@@ -1,0 +1,118 @@
+/* ============ 悬浮条：置顶小窗专用样式 ============
+ * 只作用于 bar.html（body.bar-body），与主界面样式共用 base.css 的设计令牌。
+ * 窗口无边框、固定尺寸，内容按 680×164 逻辑像素排版。
+ */
+html, body.bar-body {
+  margin: 0; padding: 0; height: 100%; overflow: hidden;
+  background: var(--surface-solid);
+}
+body.bar-body {
+  font-family: var(--font); font-size: 13px; color: var(--ink);
+  user-select: none; -webkit-user-select: none; -webkit-font-smoothing: antialiased;
+  cursor: default;
+}
+
+.fb-root {
+  width: 100vw; height: 100vh; box-sizing: border-box;
+  display: flex; flex-direction: column;
+  background: var(--surface-solid); color: var(--ink);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+}
+
+/* ---------- 顶栏：整条可拖拽 ---------- */
+.fb-head {
+  flex: none; height: 28px; display: flex; align-items: center; gap: 6px;
+  padding: 0 5px 0 10px;
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
+}
+.fb-grip { display: inline-flex; color: var(--ink-faint); flex: none; }
+.fb-grip svg { width: 11px; height: 11px; display: block; }
+.fb-brand { font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--ink-soft); white-space: nowrap; }
+.fb-class {
+  font-size: 11.5px; color: var(--ink-faint);
+  background: var(--surface-solid); border: 1px solid var(--border);
+  border-radius: 999px; padding: 1px 8px;
+  max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fb-grow { flex: 1; align-self: stretch; }
+.fb-close {
+  width: 22px; height: 22px; border-radius: 6px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ink-faint); background: transparent;
+  transition: background .14s, color .14s;
+}
+.fb-close:hover { background: var(--coral-soft); color: var(--coral-strong); }
+.fb-close svg { width: 12px; height: 12px; display: block; }
+
+/* ---------- 主体：左点名 / 右计时 ---------- */
+.fb-body { flex: 1; min-height: 0; display: flex; align-items: stretch; gap: 10px; padding: 8px 10px 9px; }
+.fb-sec { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.fb-draw { flex: 1; }
+.fb-timer { width: 248px; flex: none; padding-left: 10px; border-left: 1px solid var(--border); }
+
+.fb-row { display: flex; align-items: center; gap: 6px; flex: none; }
+
+.fb-draw-btn {
+  height: 34px; padding: 0 16px; border-radius: 10px;
+  font-size: 14px; font-weight: 700; letter-spacing: .01em; white-space: nowrap;
+  color: #fff; background: linear-gradient(135deg, #fe9b60, #f4803e);
+  box-shadow: 0 6px 14px -8px rgba(244, 128, 62, .8);
+  transition: transform .12s, filter .12s;
+}
+.fb-draw-btn:hover:not(:disabled) { filter: brightness(1.05); }
+.fb-draw-btn:active:not(:disabled) { transform: scale(.97); }
+.fb-draw-btn:disabled { background: var(--surface-3); color: var(--ink-faint); box-shadow: none; cursor: default; }
+
+.fb-ghost-btn {
+  height: 34px; padding: 0 10px; border-radius: 9px;
+  border: 1px solid var(--border-strong); background: var(--surface-solid);
+  color: var(--ink-soft); font-size: 12.5px; font-weight: 600; white-space: nowrap;
+  transition: background .14s, color .14s, border-color .14s, transform .12s;
+}
+.fb-ghost-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-strong); }
+.fb-ghost-btn:active:not(:disabled) { transform: scale(.96); }
+.fb-ghost-btn:disabled { opacity: .42; cursor: default; }
+
+.fb-result { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; overflow: hidden; }
+.fb-name {
+  font-size: 22px; font-weight: 750; line-height: 1.2; letter-spacing: -.01em;
+  color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fb-name.fb-empty { font-size: 14px; font-weight: 600; color: var(--ink-soft); }
+.fb-sub { font-size: 12.5px; line-height: 1.3; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-sub.sign { color: var(--gold-deep); font-weight: 600; }
+
+/* ---------- 计时 ---------- */
+.fb-time-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex: none; }
+.fb-time {
+  font-size: 26px; font-weight: 750; line-height: 1; letter-spacing: .02em;
+  font-variant-numeric: tabular-nums; color: var(--blue-deep); white-space: nowrap;
+}
+.fb-timer.urgent .fb-time { color: var(--coral-strong); }
+.fb-timer.done .fb-time { color: var(--ink-faint); }
+.fb-timer-btns { display: flex; align-items: center; gap: 4px; }
+.fb-timer-btns .fb-ghost-btn { height: 30px; padding: 0 8px; font-size: 12px; border-radius: 8px; }
+.fb-toggle {
+  height: 30px; min-width: 52px; padding: 0 9px; border-radius: 8px;
+  font-size: 12.5px; font-weight: 700; white-space: nowrap;
+  color: var(--on-blue); background: linear-gradient(135deg, var(--blue-fill), var(--blue-fill-strong));
+  transition: transform .12s, filter .12s;
+}
+.fb-toggle:hover { filter: brightness(1.05); }
+.fb-toggle:active { transform: scale(.96); }
+.fb-timer-sub {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: 12.5px; color: var(--ink-faint);
+}
+.fb-timer-sub svg { width: 13px; height: 13px; flex: none; }
+.fb-timer-sub span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-timer.running .fb-timer-sub { color: var(--blue-deep); }
+
+/* 键盘焦点环 */
+.fb-root button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fb-timer button:focus-visible { outline-color: var(--blue); }
+
+@media (prefers-reduced-motion: reduce) {
+  .fb-root * { transition: none !important; }
+}

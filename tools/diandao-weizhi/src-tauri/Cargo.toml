@@ -1,0 +1,16 @@
+[package]
+name = "diandao-weizhi"
+version = "1.0.0"
+description = "点到为止 · 课堂互动工具（桌面版，含置顶悬浮条）"
+authors = ["yuqiuwen"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+# macOS 专用：把悬浮条窗口转成 NSPanel（不激活应用、可覆盖全屏 PPT）
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "18ffb9a201fbf6fedfaa382fd4b92315ea30ab1a" }
