@@ -63,15 +63,18 @@ tools/diandao-weizhi/
   HTML 版同一套动效：Anime.js 驱动解码进度、Canvas 光点聚合成姓名笔画、字符噪声、游离单字、HUD「盲盒开奖中… /
   马上开奖… / 天选之子已就位」、翻牌揭晓姓名卡与命运签（多人则每位一张小卡逐个翻牌），抽取与点名记录写入也走
   `FateDraw` 自己的 `commitDraw()` / `persist()`。因此 `web/stage.html` 也内联了 `fate.css` 与 `anime.min.js`；
-  大屏里隐藏主界面的顶栏操作、底部胶囊、结果按钮与结束浮层，底色沿用点名页的冷雾蓝 / 深碳蓝（跟随应用主题）。
-  揭晓后点任意处、右上角「关闭」或 Esc 收起，8 秒无操作也会自动收起；解码中点任意处不打断，按 Esc 取消本次开奖（不写入记录）。
+  大屏里隐藏主界面的顶栏操作、底部胶囊、解码提示与结束浮层，保留点名界面揭晓后的底部按钮区
+  （这次不算 / 收下结果 / 再抽一位），底色沿用点名页的冷雾蓝 / 深碳蓝（跟随应用主题）。
+  揭晓后点空白处、右上角「关闭」或 Esc 收起，8 秒无操作也会自动收起；点「再抽一位」留在大屏继续抽，
+  点「这次不算」撤回后自动重抽，点「收下结果」直接收起大屏；解码中点任意处不打断，按 Esc 取消本次开奖（不写入记录）。
   本轮抽完时主按钮变成「重置本轮」，再点清空本轮进度并收起大屏；多人模式沿用已保存的人数设置。
 - **拖动吸附**：按住胶囊条的握把（`data-tauri-drag-region`）拖动，`WindowEvent::Moved` 防抖 260ms 后由 Rust
   按所在显示器判断左 / 右边缘并 `set_position`，再广播 `orb-snapped` 让页面记住新位置。
 - **大屏展示**：`stage_show(payload)` 把内容存档到 Rust 的 `StageState` 并广播 `diandao-stage`；
   `stage.html` 首次加载用 `stage_ready` 拉取待显示内容。`draw` 挂载 `FateDraw` 播放完整动效，
-  `FateDraw.reveal()` 结束时通过 `onReveal` 回调把底部提示从「按 Esc 取消开奖」换成「点击任意处或按 Esc 关闭，8 秒后自动收起」，
-  并启动 8 秒自动收起定时器（手动关闭 / 新抽人 / 收到隐藏事件都会清掉它）；
+  `FateDraw.reveal()` 结束时通过 `onReveal` 回调把底部提示从「按 Esc 取消开奖」换成「点空白处或按 Esc 关闭，8 秒后自动收起」，
+  并启动 8 秒自动收起定时器（手动关闭 / 新抽人 / 收到隐藏事件都会清掉它）；结果按钮的点击在 `onResultClick()` 里收尾
+  （按钮本身的动作仍由 `FateDraw` 的 `undo()` / `collect()` / `drawAgain()` 完成）；
   `countdown`（预留）由 `diandao-stage-tick` 更新，保持点击穿透，归零显示「时间到」4 秒后收起。
   抽人时 Rust 把大屏层 `set_ignore_cursor_events(false)` 以接收点击，倒计时再切回 `true` 穿透。
   `stage_hide` 除隐藏窗口外还会广播 `diandao-stage-hide`，大屏层收到后停止动效并卸载 `FateDraw`

@@ -2,7 +2,9 @@
  * 独立透明覆盖窗加载 stage.html，内容由悬浮球通过 stage_show（存档 + 事件）下发：
  *   - type: 'draw'      → 直接挂载主界面「随便点」的 FateDraw 解码舞台，播放与 HTML 版完全一致的
  *                        动效（光点聚合姓名笔画 / 字符噪声 / 游离字 / 翻牌揭晓 + 命运签），
- *                        抽取、进度、记录都走 FateDraw 自己的流程；揭晓后点任意处、关闭按钮或 Esc 收起，
+ *                        抽取、进度、记录都走 FateDraw 自己的流程；揭晓后同样保留点名界面底部那排
+ *                        结果按钮（这次不算 / 收下结果 / 再抽一位）：再抽一位留在当前大屏继续抽，
+ *                        这次不算撤回后自动重抽，收下结果直接收起；点空白处、关闭按钮或 Esc 收起，
  *                        8 秒无操作也会自动收起
  *   - type: 'countdown' → 大号倒计时环 + 场景 / 任务名；运行中靠 diandao-stage-tick 更新，
  *                        归零后显示「时间到」，4 秒后自行收起
@@ -11,7 +13,7 @@
  */
 const STAGE_RING_C = 2 * Math.PI * 45; // 与 stage.css 里 viewBox 100、r=45 的进度环对应
 const STAGE_HINT_WAIT = '按 Esc 取消开奖';
-const STAGE_HINT_DONE = '点击任意处或按 Esc 关闭，8 秒后自动收起';
+const STAGE_HINT_DONE = '点空白处或按 Esc 关闭，8 秒后自动收起';
 const STAGE_RESULT_AUTO_CLOSE_MS = 8000; // 结果揭晓后 8 秒自动收起
 
 const Stage = {
@@ -42,19 +44,23 @@ const Stage = {
     // 主窗口按 Esc / 悬浮球重置本轮时由 Rust 广播：只清理本页，不再回调 stage_hide
     DesktopBridge.onEvent('diandao-stage-hide', () => this.close(true));
     DesktopBridge.stageReady().then((p) => { if (p) this.show(p); }).catch(() => { /* 非桌面环境 */ });
-    // 抽人结果可关闭：点关闭按钮、点任意处（揭晓后）、或按 Esc
+    // 抽人结果可关闭：点关闭按钮、点空白处（揭晓后）、或按 Esc；结果按钮区交给 FateDraw 自己处理
     this.els.closeBtn.addEventListener('click', (e) => { e.stopPropagation(); this.close(); });
-    this.els.root.addEventListener('click', () => {
+    this.els.root.addEventListener('click', (e) => {
       const root = this.els.root;
       if (!root.classList.contains('on')) return;
       if (root.classList.contains('fate-mode')) {
-        // 解码动效进行中不响应点击，避免误触打断；揭晓后点任意处关闭
+        // 结果按钮区（这次不算 / 收下结果 / 再抽一位）只响应按钮本身，点面板空隙不关闭大屏
+        if (e.target.closest && e.target.closest('.result-panel')) return;
+        // 解码动效进行中不响应点击，避免误触打断；揭晓后点空白处关闭
         if (window.FateDraw && FateDraw.state === 'revealed') this.close();
         return;
       }
       if (root.classList.contains('timer-mode')) return;
       this.close();
     });
+    // 结果按钮：FateDraw 自己的 onclick 已执行完（冒泡到这里），再按大屏场景收尾
+    this.els.fate.addEventListener('click', (e) => this.onResultClick(e));
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.els.root.classList.contains('on')) this.close();
     });
@@ -138,6 +144,39 @@ const Stage = {
       // 奖池为空等没抽成的情况：FateDraw 会保持 idle 并 toast，大屏层直接收起
       if (FateDraw.state === 'idle') this.close();
     }, delay);
+  },
+
+  /* 大屏里点结果按钮（这次不算 / 收下结果 / 再抽一位）：
+   * FateDraw 的 onclick 已执行完并更新了状态，这里只做「大屏没有底部胶囊」的收尾 */
+  onResultClick(e) {
+    const btn = e.target.closest ? e.target.closest('.result-actions .btn') : null;
+    if (!btn || !this.fateMounted || !window.FateDraw) return;
+    const e2 = this.els;
+    // 新动作开始前先停掉旧的 8 秒自动收起；下一次揭晓时 onReveal 会重新计时
+    clearTimeout(this.autoCloseTimer);
+    this.autoCloseTimer = 0;
+    if (btn.classList.contains('primary')) {
+      // 再抽一位：FateDraw.drawAgain() 已排好下一次 autoDraw；奖池抽空时直接收起大屏
+      if (!FateDraw.poolAvailable().length) { this.close(); return; }
+      e2.hint.textContent = STAGE_HINT_WAIT;
+      return;
+    }
+    if (btn.classList.contains('ghost')) {
+      // 这次不算：FateDraw.undo() 已撤回并回到 idle；大屏没有底部胶囊，稍后自动重新开抽
+      if (!FateDraw.poolAvailable().length) { this.close(); return; }
+      e2.hint.textContent = STAGE_HINT_WAIT;
+      const delay = FateDraw.motion === 'off' ? 80 : 320;
+      clearTimeout(this.fateTimer);
+      this.fateTimer = setTimeout(() => {
+        this.fateTimer = 0;
+        if (!this.fateMounted || FateDraw.state !== 'idle') return;
+        FateDraw.autoDraw();
+        if (FateDraw.state === 'idle') this.close();
+      }, delay);
+      return;
+    }
+    // 收下结果：FateDraw.collect() 已收起结果，大屏直接关闭
+    this.close();
   },
 
   /* 与主界面 App.makeToolContext('fate-draw') 同形的上下文；大屏层只读数据、不记使用次数 */

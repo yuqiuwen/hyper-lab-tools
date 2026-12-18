@@ -60,15 +60,15 @@ body.stage-body {
 .st-fate { display: none; }
 .st-root.fate-mode .st-fate { display: block; }
 body.stage-body .fate-stage {
-  inset: 0; padding: 88px clamp(20px, 4vw, 64px) 44px;
+  inset: 0; padding: 84px clamp(20px, 4vw, 64px) clamp(64px, 9vh, 96px);
 }
-/* 大屏里只保留动效与结果本身：顶栏操作、底部胶囊、结果按钮、结束浮层都隐藏 */
+/* 大屏里只隐藏顶栏操作、底部胶囊、解码提示与结束浮层；点名界面底部那排结果按钮
+   （这次不算 / 收下结果 / 再抽一位）保留，沿用 fate.css 的原生定位，
+   所以底部留白要给「按钮组 + 大屏提示」留够位置；多人网格的 --result-reserve 用默认值 */
 body.stage-body .fate-stage .stage-head,
 body.stage-body .fate-stage .capsule,
-body.stage-body .fate-stage .result-panel,
 body.stage-body .fate-stage .finished-overlay,
 body.stage-body .fate-stage .decode-hint { display: none; }
-body.stage-body .fate-stage .decode-stage { --result-reserve: 28px; }
 
 /* ---------- 大号倒计时 ---------- */
 .st-ring-wrap {
