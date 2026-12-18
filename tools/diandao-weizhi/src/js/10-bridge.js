@@ -35,6 +35,8 @@ const DesktopBridge = {
       centerY: typeof centerY === 'number' && isFinite(centerY) ? centerY : null,
     });
   },
+  /* 真实鼠标当前是否还在悬浮球窗口内（用于 mouseleave 丢失时兜底收起 / 悬停展开） */
+  orbPointerInside() { return this.invoke('orb_pointer_inside'); },
 
   /* ---------- 大屏展示层 ---------- */
   stageShow(payload) { return this.invoke('stage_show', { payload }); },

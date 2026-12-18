@@ -311,7 +311,9 @@ const App = {
       if ($('#drawer').classList.contains('open')) { closeDrawer(); return; }
       if ($('.modal-backdrop')) { $('.modal-backdrop .btn.ghost')?.click(); return; }
       if ($('#class-menu')) { $('#class-menu').remove(); return; }
-      if (window.FateDraw?.handleEsc) { FateDraw.handleEsc(); return; }
+      if (window.FateDraw?.handleEsc) { if (FateDraw.handleEsc()) return; }
+      // 桌面版：主窗口没有可关闭的层时，Esc 也用来收起大屏结果层（悬浮球抽的人不经过本页）
+      if (DesktopBridge.isDesktop()) DesktopBridge.stageHide();
       if (document.fullscreenElement) { document.exitFullscreen?.(); return; }
       return;
     }

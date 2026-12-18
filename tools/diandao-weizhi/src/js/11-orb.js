@@ -1,16 +1,19 @@
 /* ============ 贴边悬浮球：收起半圆 → 悬停展开圆形遥控器 ============
- * 独立透明小窗加载 orb.html，与主窗口共用 localStorage 里的同一份数据：
+ * 独立透明小窗加载 orb.html，与主窗口共用 localStorage 里的同一份数据。
+ * 展开后只有两个入口：左侧「抽 1 人」（圆盘内先滚动姓名动效，再把结果交给大屏层展示）、
+ * 右侧「中控台」（调用 focus_main 回到主窗口并收回半圆）。
  * 点名进度沿用 FateDraw 的存储结构（toolStates['fate-draw'][classId]），
- * 计时沿用 Countdown 的全局存储（toolStates.countdown.__global__），
- * 分组沿用 GroupTool 的设置（toolStates.group）并把结果写入 toolStates['group-result']。
+ * 抽人算法、签文、多人 batchId 整批撤回与主窗口完全一致。
  * 窗口尺寸 / 贴边位置由 Rust 的 orb_layout 控制；拖动松手后 Rust 吸附并广播 orb-snapped。
- * 抽人结果与倒计时通过 stage_show 交给大屏层（stage.html）展示。
+ * 悬停 / 移出除了 DOM 事件外，还用 Rust 的 orb_pointer_inside 轮询真实鼠标位置，
+ * 避免某些情况下收不到 mouseleave 导致圆盘一直展开不收回。
  */
 const ORB_PREFS_KEY = 'diandao.orb.v1';
-const ORB_RING_C = 2 * Math.PI * 100; // 与 orb.css 里 r=100 的进度环对应
 const ORB_HOVER_IN_MS = 60;           // 鼠标移入把手后多久展开
 const ORB_HOVER_OUT_MS = 460;         // 鼠标移出圆盘后多久收回
 const ORB_HOVER_GUARD_MS = 520;       // 刚展开时的保护期：窗口改尺寸可能触发一次假 mouseleave
+const ORB_POINTER_POLL_MS = 120;      // 轮询真实鼠标位置的间隔
+const ORB_ROLL_MS = 1150;             // 抽人滚动动效时长
 
 const Orb = {
   els: {},
@@ -24,19 +27,18 @@ const Orb = {
   recent: [],
   roundId: '',
   settings: { noRepeat: true, showSign: true, count: 1, multiCount: 2 },
-  lastResult: null,
-  timer: { scene: 'think', taskLabel: '', total: 90, remain: 90, endsAt: 0, state: 'idle', customSec: undefined },
-  overlayVisible: false,
-  drawOverlayVisible: false,
-  tickHandle: 0,
+  rolling: false,
+  toastTimer: 0,
   hoverIn: 0,
   hoverOut: 0,
-  toastTimer: 0,
   hoverGuardUntil: 0,
   _dragGuardUntil: 0,
-  _applyingRemote: false,
+  _pointerOutsideSince: 0,
+  _polling: false,
+  _watchTimer: 0,
+  _rollTimer: 0,
+  _rollEnd: 0,
   _syncTimer: 0,
-  _lastTickSec: -1,
 
   init() {
     this.els = {
@@ -45,12 +47,9 @@ const Orb = {
       panel: $('#orb-panel'),
       draw: $('#orb-draw'),
       drawLabel: $('#orb-draw .orb-lbl'),
-      undo: $('#orb-undo'),
-      timerBtn: $('#orb-timer'),
-      group: $('#orb-group'),
       home: $('#orb-home'),
+      rollName: $('#orb-roll-name'),
       toast: $('#orb-toast'),
-      ringBar: $('#orb-ring-bar'),
     };
     const prefs = this.readPrefs();
     this.edge = prefs.edge === 'left' ? 'left' : 'right';
@@ -59,15 +58,14 @@ const Orb = {
     Store.load();
     this.applyTheme();
     this.loadFate();
-    this.loadTimerFromStore(true);
-    this.renderAll();
+    this.renderFate();
     this.bind();
     DesktopBridge.onSync((info) => this.onPeerSync(info));
     DesktopBridge.onEvent('orb-snapped', (p) => this.onSnapped(p));
     this.applyLayout(false).then((res) => {
       if (res && typeof res.centerY === 'number') { this.centerY = res.centerY; this.savePrefs(); }
     });
-    this.tickHandle = setInterval(() => this.tick(), 200);
+    this.startPointerWatch();
   },
 
   /* ---------- 位置偏好 ---------- */
@@ -113,11 +111,14 @@ const Orb = {
       if (e.button === 0 || e.pointerType === 'touch') this.expand();
     });
     handle.addEventListener('click', () => this.expand());
-    // 在圆盘空白处按下表示要拖动：拖动期间不要因为鼠标离开而收起
+    // 在圆盘外圈 / 细缝按下表示要拖动：拖动期间不要因为鼠标离开而收起
     this.els.panel.addEventListener('mousedown', (e) => {
       if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-tauri-drag-region')) {
         this._dragGuardUntil = Date.now() + 2500;
       }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this.expanded) this.collapse();
     });
   },
 
@@ -132,8 +133,40 @@ const Orb = {
     }
   },
 
+  /* 轮询真实鼠标是否还在悬浮球窗口内：mouseleave 丢失时也能自动收回，hover 也能可靠展开 */
+  startPointerWatch() {
+    clearInterval(this._watchTimer);
+    this._watchTimer = setInterval(async () => {
+      if (this._polling) return;
+      this._polling = true;
+      try {
+        const inside = await DesktopBridge.orbPointerInside();
+        if (typeof inside === 'boolean') this.onPointerState(inside);
+      } finally {
+        this._polling = false;
+      }
+    }, ORB_POINTER_POLL_MS);
+  },
+
+  onPointerState(inside) {
+    if (inside) {
+      this._pointerOutsideSince = 0;
+      if (!this.expanded && !this.hoverIn) {
+        this.hoverIn = setTimeout(() => { this.hoverIn = 0; this.expand(); }, ORB_HOVER_IN_MS);
+      }
+    } else {
+      clearTimeout(this.hoverIn);
+      this.hoverIn = 0;
+      if (!this.expanded) return;
+      const now = Date.now();
+      if (!this._pointerOutsideSince) this._pointerOutsideSince = now;
+      if (now - this._pointerOutsideSince >= ORB_HOVER_OUT_MS) this.tryCollapse();
+    }
+  },
+
   tryCollapse() {
     if (!this.expanded) return;
+    if (this.rolling) { this.hoverOut = setTimeout(() => this.tryCollapse(), 200); return; }
     const wait = Math.max(this.hoverGuardUntil, this._dragGuardUntil) - Date.now();
     if (wait > 0) {
       this.hoverOut = setTimeout(() => this.tryCollapse(), wait + 30);
@@ -145,8 +178,10 @@ const Orb = {
   async expand() {
     if (this.expanded) return;
     clearTimeout(this.hoverIn);
+    this.hoverIn = 0;
     clearTimeout(this.hoverOut);
     this.hoverGuardUntil = Date.now() + ORB_HOVER_GUARD_MS;
+    this._pointerOutsideSince = 0;
     this.expanded = true;
     this.els.root.classList.add('expanded');
     this.refreshFromStore();
@@ -156,6 +191,7 @@ const Orb = {
   async collapse() {
     if (!this.expanded) return;
     clearTimeout(this.hoverIn);
+    this.hoverIn = 0;
     clearTimeout(this.hoverOut);
     this.expanded = false;
     this.els.root.classList.remove('expanded');
@@ -166,28 +202,16 @@ const Orb = {
     Store.load();
     this.applyTheme();
     this.loadFate();
-    this.loadTimerFromStore(true);
-    this.renderAll();
-    // 主窗口暂停 / 重置了正在大屏上展示的内容时，把大屏一并收起
-    if (this.overlayVisible && this.timer.state !== 'running') this.hideCountdownOverlay();
-    if (this.drawOverlayVisible && !this.lastResult) {
-      this.drawOverlayVisible = false;
-      DesktopBridge.stageHide();
-    }
-  },
-
-  renderAll() {
     this.renderFate();
-    this.renderTimer();
   },
 
-  /* ---------- 随便点 ---------- */
+  /* ---------- 随便点：读取本班进度 ---------- */
   loadFate() {
     const cls = Store.currentClass();
     this.classId = cls ? cls.id : null;
     this.students = cls ? Store.presentStudents(cls.id) : [];
     if (!cls) {
-      this.drawn = []; this.undoStack = []; this.recent = []; this.lastResult = null;
+      this.drawn = []; this.undoStack = []; this.recent = [];
       return;
     }
     const saved = Store.getToolState('fate-draw', cls.id);
@@ -206,39 +230,6 @@ const Orb = {
     }
     this.settings.count = clamp(Math.round(Number(this.settings.count) || 1), 1, 6);
     this.settings.multiCount = clamp(Math.round(Number(this.settings.multiCount) || 2), 2, 6);
-    // 主窗口撤销或重置后，旧的结果展示不再可信
-    if (this.lastResult && this.lastResult.recIds && !this.lastResult.recIds.every(id => this.undoStack.some(r => r.id === id))) {
-      this.lastResult = null;
-    }
-    // 在主窗口抽的人，悬浮球上也显示同一位（本轮最近一次仍有效的抽取）
-    if (!this.lastResult) this.lastResult = this.deriveLastResult();
-  },
-
-  /* 从本轮仍有效的抽取记录（undoStack 末尾）还原最近一次结果 */
-  deriveLastResult() {
-    if (!this.undoStack.length) return null;
-    const last = this.undoStack[this.undoStack.length - 1];
-    if (!last || last.result !== 'drawn') return null;
-    const recs = [last];
-    if (last.batchId) {
-      for (let i = this.undoStack.length - 2; i >= 0; i--) {
-        if (this.undoStack[i].batchId === last.batchId) recs.unshift(this.undoStack[i]);
-        else break;
-      }
-    }
-    const names = recs.map(rec => {
-      const st = Store.getStudent(rec.studentId);
-      return st ? FateDraw.displayInfo(st).main : (rec.nameSnapshot || '');
-    }).filter(Boolean);
-    if (!names.length) return null;
-    const single = recs.length === 1;
-    return {
-      names,
-      recIds: recs.map(r => r.id),
-      sign: single && last.sign ? last.sign : '',
-      rarity: single && last.sign ? last.rarity : '',
-      multi: !single,
-    };
   },
 
   pool() {
@@ -265,117 +256,6 @@ const Orb = {
     });
   },
 
-  draw() {
-    Store.load();
-    this.loadFate();
-    const cls = Store.currentClass();
-    if (!this.classId || !cls) { this.renderFate(); return; }
-    const pool = this.pool();
-    const count = Math.min(this.settings.count, pool.length);
-    if (!count) { this.renderFate(); return; }
-    // 与主窗口 pickTargets 相同的洗牌式安全随机
-    const arr = pool.slice();
-    const picks = [];
-    for (let i = 0; i < count; i++) {
-      const j = i + secureRandomInt(arr.length - i);
-      [arr[i], arr[j]] = [arr[j], arr[i]];
-      picks.push(arr[i]);
-    }
-    const signsOn = this.settings.showSign && Store.settings().signsEnabled !== false;
-    const now = Date.now();
-    const batchId = picks.length > 1 ? uid() : null;
-    const names = [];
-    const recIds = [];
-    let firstSign = null;
-    picks.forEach((s, i) => {
-      const info = FateDraw.displayInfo(s);
-      const roll = FateDraw.rollSign();
-      const rec = {
-        id: uid(), time: now + i, studentId: s.id,
-        nameSnapshot: info.sub ? `${info.main}（${info.sub}）` : info.main,
-        noSnapshot: info.no || undefined,
-        rarity: signsOn ? roll.rarity : '', sign: signsOn ? roll.sign : '',
-        result: 'drawn', mode: 'auto',
-      };
-      if (batchId) rec.batchId = batchId;
-      this.drawn.push(s.id);
-      this.undoStack.push(rec);
-      if (this.undoStack.length > 20) this.undoStack.shift();
-      this.recent.unshift(rec);
-      if (this.recent.length > 100) this.recent.pop();
-      names.push(info.main);
-      recIds.push(rec.id);
-      if (i === 0 && signsOn && roll.sign) firstSign = roll;
-    });
-    const single = picks.length === 1;
-    this.lastResult = {
-      names, recIds,
-      sign: single && firstSign ? firstSign.sign : '',
-      rarity: single && firstSign ? firstSign.rarity : '',
-      multi: !single,
-    };
-    this.persistFate();
-    this.renderFate();
-
-    // 大屏展示：抽中姓名 + 签文
-    const remain = this.pool().length;
-    const total = this.students.length;
-    this.drawOverlayVisible = true;
-    DesktopBridge.stageShow({
-      type: 'draw',
-      names,
-      sign: single && firstSign ? firstSign.sign : '',
-      rarity: single && firstSign ? firstSign.rarity : '',
-      multi: !single,
-      remaining: remain,
-      total,
-      noRepeat: !!this.settings.noRepeat,
-      classLabel: cls.name || '',
-      ts: Date.now(),
-    });
-  },
-
-  undo() {
-    Store.load();
-    this.loadFate();
-    if (!this.undoStack.length) { this.renderFate(); return; }
-    const first = this.undoStack.pop();
-    const recs = [first];
-    if (first.batchId) {
-      while (this.undoStack.length && this.undoStack[this.undoStack.length - 1].batchId === first.batchId) {
-        recs.push(this.undoStack.pop());
-      }
-    }
-    recs.forEach(rec => {
-      const idx = this.drawn.indexOf(rec.studentId);
-      if (idx >= 0) this.drawn.splice(idx, 1);
-      const hist = this.recent.find(r => r.id === rec.id);
-      if (hist) hist.result = 'undone';
-    });
-    this.lastResult = null;
-    this.persistFate();
-    this.renderFate();
-    // 撤回的正是大屏上展示的这批人时，把大屏也收起来
-    if (this.drawOverlayVisible) {
-      this.drawOverlayVisible = false;
-      DesktopBridge.stageHide();
-    }
-  },
-
-  resetRound() {
-    Store.load();
-    this.loadFate();
-    this.drawn = []; this.undoStack = [];
-    this.roundId = uid();
-    this.lastResult = null;
-    this.persistFate();
-    this.renderFate();
-    if (this.drawOverlayVisible) {
-      this.drawOverlayVisible = false;
-      DesktopBridge.stageHide();
-    }
-  },
-
   renderFate() {
     const e = this.els;
     const cls = Store.currentClass();
@@ -383,7 +263,6 @@ const Orb = {
     const pool = this.pool();
     const count = this.settings.count;
     const exhausted = this.settings.noRepeat && total > 0 && pool.length === 0;
-    e.undo.disabled = this.undoStack.length === 0;
     e.draw.classList.remove('reset');
     if (!cls || total === 0) {
       e.draw.disabled = true;
@@ -404,268 +283,129 @@ const Orb = {
     e.draw.title = `奖池剩余 ${pool.length} / ${total} 人`;
   },
 
-  /* 圆盘中央短暂提示（分组结果 / 出错提醒），结束后自动消失 */
+  /* 圆盘中央短暂提示（出错提醒等），结束后自动消失 */
   toastCenter(text, tone, ms = 1800) {
     const t = this.els.toast;
     if (!t) return;
     clearTimeout(this.toastTimer);
     t.className = 'orb-toast' + (tone === 'purple' ? ' purple' : tone === 'warn' ? ' warn' : '');
     t.textContent = text;
-    // 先让浏览器应用基础样式，再加 on 触发过渡
     void t.offsetWidth;
     t.classList.add('on');
     this.toastTimer = setTimeout(() => t.classList.remove('on'), ms);
   },
 
-  /* ---------- 随机分组：按主窗口设置立即分组，结果写入共享存储 ---------- */
-  pairSet(groups) {
-    const set = new Set();
-    for (const g of groups) {
-      for (let i = 0; i < g.length; i++) {
-        for (let j = i + 1; j < g.length; j++) {
-          set.add([g[i].id, g[j].id].sort().join('|'));
-        }
-      }
-    }
-    return set;
-  },
-
-  runGroup() {
+  /* ---------- 抽人：圆盘内滚动动效 → 真正抽取 → 大屏展示 ---------- */
+  startDraw() {
+    if (this.rolling) return;
     Store.load();
+    this.applyTheme();
+    this.loadFate();
+    this.renderFate();
     const cls = Store.currentClass();
     if (!cls) { this.toastCenter('先建班级', 'warn'); return; }
-    const list = Store.presentStudents(cls.id);
-    if (!list.length) { this.toastCenter('还没有学生', 'warn'); return; }
-    const saved = Store.state.toolStates?.group || {};
-    const mode = saved.mode === 'size' ? 'size' : 'count';
-    const value = clamp(Math.round(Number(saved.value) || 4), 2, 20);
-
-    // 上一次分组结果（同班）用于尽量打散老搭档，与 GroupTool 的算法一致
-    let lastPairs = null;
-    const prev = Store.getToolState('group-result', '__global__');
-    if (prev && prev.classId === cls.id && Array.isArray(prev.groups)) {
-      const pg = prev.groups.map(ids => (ids || []).map(id => Store.getStudent(id)).filter(Boolean)).filter(g => g.length);
-      if (pg.length) lastPairs = this.pairSet(pg);
+    if (!this.students.length) { this.toastCenter('还没有学生', 'warn'); return; }
+    if (this.settings.noRepeat && this.pool().length === 0) {
+      this.resetRound();
+      this.toastCenter('已重置本轮');
+      return;
     }
-    const shuffle = (arr) => {
-      const a = arr.slice();
-      for (let i = a.length - 1; i > 0; i--) {
-        const j = secureRandomInt(i + 1);
-        [a[i], a[j]] = [a[j], a[i]];
-      }
-      return a;
+    const names = this.pool().map(s => FateDraw.displayInfo(s).main);
+    if (!names.length) return;
+
+    this.rolling = true;
+    this.els.root.classList.add('rolling');
+    let idx = secureRandomInt(names.length);
+    const rollName = this.els.rollName;
+    const step = () => {
+      rollName.textContent = names[idx % names.length];
+      idx += 1 + secureRandomInt(Math.max(1, names.length - 1));
     };
-    const split = (arr) => {
-      if (mode === 'count') {
-        const k = Math.min(value, arr.length);
-        const out = Array.from({ length: k }, () => []);
-        arr.forEach((s, i) => out[i % k].push(s));
-        return out;
-      }
-      const out = [];
-      for (let i = 0; i < arr.length; i += value) out.push(arr.slice(i, i + value));
-      return out;
-    };
-
-    let best = null;
-    let bestScore = Infinity;
-    for (let n = 0; n < 24; n++) {
-      const groups = split(shuffle(list));
-      const pairs = this.pairSet(groups);
-      let score = 0;
-      if (lastPairs) for (const p of pairs) if (lastPairs.has(p)) score++;
-      if (score < bestScore) { bestScore = score; best = groups; }
-      if (score === 0) break;
-    }
-    Store.setToolState('group-result', '__global__', {
-      classId: cls.id,
-      mode,
-      value,
-      groups: best.map(g => g.map(s => s.id)),
-      leaders: [],
-      savedAt: Date.now(),
-    });
-    this.toastCenter(`已分 ${best.length} 组`, 'purple', 2000);
+    step();
+    clearInterval(this._rollTimer);
+    clearTimeout(this._rollEnd);
+    this._rollTimer = setInterval(step, 70);
+    const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const dur = reduce ? 480 : ORB_ROLL_MS;
+    this._rollEnd = setTimeout(() => {
+      clearInterval(this._rollTimer);
+      this.rolling = false;
+      this.els.root.classList.remove('rolling');
+      this.performDraw();
+      // 结果已经在大屏上展示，圆盘收回半圆
+      this._rollEnd = setTimeout(() => { if (this.expanded) this.collapse(); }, 180);
+    }, dur);
   },
 
-  /* ---------- 课堂计时 ---------- */
-  loadTimerFromStore(applyToDom = true) {
-    const s = Store.getToolState('countdown', '__global__');
-    if (s && typeof s.total === 'number' && s.total > 0) {
-      this.timer = {
-        scene: SCENES.some(x => x.id === s.scene) ? s.scene : 'think',
-        taskLabel: typeof s.taskLabel === 'string' ? s.taskLabel : '',
-        total: s.total,
-        remain: typeof s.remain === 'number' ? s.remain : s.total,
-        endsAt: s.endsAt || 0,
-        state: ['idle', 'running', 'paused', 'done'].includes(s.state) ? s.state : 'idle',
-        customSec: s.customSec,
-      };
-    } else if (!this.timer || typeof this.timer.total !== 'number') {
-      const think = SCENES.find(x => x.id === 'think') || SCENES[0];
-      this.timer = { scene: think.id, taskLabel: '', total: think.seconds, remain: think.seconds, endsAt: 0, state: 'idle' };
-    }
-    const t = this.timer;
-    if (t.state === 'running') {
-      t.remain = t.endsAt ? Math.max(0, (t.endsAt - Date.now()) / 1000) : t.remain;
-      if (t.remain <= 0) {
-        t.state = 'done'; t.remain = 0; t.endsAt = 0;
-        if (!this._applyingRemote) this.persistTimer();
-      }
-    }
-    if (applyToDom) this.renderTimer();
-  },
-
-  persistTimer() {
-    const t = this.timer;
-    Store.setToolState('countdown', '__global__', {
-      scene: t.scene,
-      taskLabel: t.taskLabel,
-      total: t.total,
-      remain: t.remain,
-      endsAt: t.endsAt,
-      state: t.state,
-      customSec: t.customSec,
-      savedAt: Date.now(),
-    });
-  },
-
-  toggleTimer() {
+  performDraw() {
     Store.load();
-    this.loadTimerFromStore(false);
-    const t = this.timer;
-    const now = Date.now();
-    if (t.state === 'running') {
-      t.remain = t.endsAt ? Math.max(0, Math.round((t.endsAt - now) / 1000)) : t.remain;
-      t.state = 'paused'; t.endsAt = 0;
-    } else if (t.state === 'done') {
-      t.state = 'running';
-      t.total = t.total > 0 ? t.total : 90;
-      t.remain = t.total;
-      t.endsAt = now + t.total * 1000;
-    } else if (t.state === 'paused') {
-      t.state = 'running';
-      if (t.remain <= 0) t.remain = t.total;
-      t.endsAt = now + t.remain * 1000;
-    } else {
-      t.state = 'running';
-      if (t.remain <= 0) t.remain = t.total;
-      t.endsAt = now + t.remain * 1000;
+    this.loadFate();
+    const cls = Store.currentClass();
+    if (!this.classId || !cls) { this.renderFate(); return; }
+    const pool = this.pool();
+    const count = Math.min(this.settings.count, pool.length);
+    if (!count) { this.renderFate(); return; }
+    // 与主窗口 pickTargets 相同的洗牌式安全随机
+    const arr = pool.slice();
+    const picks = [];
+    for (let i = 0; i < count; i++) {
+      const j = i + secureRandomInt(arr.length - i);
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+      picks.push(arr[i]);
     }
-    this.persistTimer();
-    this.renderTimer();
-    if (t.state === 'running') this.showCountdownOverlay();
-    else this.hideCountdownOverlay();
-  },
+    const signsOn = this.settings.showSign && Store.settings().signsEnabled !== false;
+    const now = Date.now();
+    const batchId = picks.length > 1 ? uid() : null;
+    const names = [];
+    let firstSign = null;
+    picks.forEach((s, i) => {
+      const info = FateDraw.displayInfo(s);
+      const roll = FateDraw.rollSign();
+      const rec = {
+        id: uid(), time: now + i, studentId: s.id,
+        nameSnapshot: info.sub ? `${info.main}（${info.sub}）` : info.main,
+        noSnapshot: info.no || undefined,
+        rarity: signsOn ? roll.rarity : '', sign: signsOn ? roll.sign : '',
+        result: 'drawn', mode: 'auto',
+      };
+      if (batchId) rec.batchId = batchId;
+      this.drawn.push(s.id);
+      this.undoStack.push(rec);
+      if (this.undoStack.length > 20) this.undoStack.shift();
+      this.recent.unshift(rec);
+      if (this.recent.length > 100) this.recent.pop();
+      names.push(info.main);
+      if (i === 0 && signsOn && roll.sign) firstSign = roll;
+    });
+    const single = picks.length === 1;
+    this.persistFate();
+    this.renderFate();
 
-  showCountdownOverlay() {
-    const t = this.timer;
-    const sc = SCENES.find(x => x.id === t.scene) || SCENES[0];
-    this.overlayVisible = true;
-    this._lastTickSec = -1;
-    this.drawOverlayVisible = false;
+    // 大屏展示：抽中姓名 + 签文
+    const remain = this.pool().length;
+    const total = this.students.length;
     DesktopBridge.stageShow({
-      type: 'countdown',
-      sceneLabel: sc.label,
-      taskLabel: t.taskLabel || '',
-      total: t.total,
-      remain: t.remain,
-      state: t.state,
-      done: false,
+      type: 'draw',
+      names,
+      sign: single && firstSign ? firstSign.sign : '',
+      rarity: single && firstSign ? firstSign.rarity : '',
+      multi: !single,
+      remaining: remain,
+      total,
+      noRepeat: !!this.settings.noRepeat,
+      classLabel: cls.name || '',
       ts: Date.now(),
     });
   },
 
-  hideCountdownOverlay() {
-    if (!this.overlayVisible) return;
-    this.overlayVisible = false;
+  resetRound() {
+    Store.load();
+    this.loadFate();
+    this.drawn = []; this.undoStack = [];
+    this.roundId = uid();
+    this.persistFate();
+    this.renderFate();
     DesktopBridge.stageHide();
-  },
-
-  tick() {
-    const t = this.timer;
-    if (!t || t.state !== 'running') return;
-    const remain = t.endsAt ? Math.max(0, (t.endsAt - Date.now()) / 1000) : t.remain;
-    t.remain = remain;
-    if (remain <= 0) {
-      const done = Object.assign({}, t, { state: 'done', remain: 0, endsAt: 0 });
-      Store.load();               // 先取最新存储，避免覆盖主窗口的其他改动
-      this.timer = done;
-      this.persistTimer();
-      this.renderTimer();
-      this.playChime();
-      if (this.overlayVisible) {
-        this.overlayVisible = false;
-        // 大屏切到「时间到」，4 秒后由 stage 页面自行收起
-        DesktopBridge.emitEvent('diandao-stage-tick', {
-          type: 'countdown', state: 'done', remain: 0, total: done.total, ts: Date.now(),
-        });
-      }
-      return;
-    }
-    this.renderTimer();
-    if (this.overlayVisible) {
-      const sec = Math.ceil(remain);
-      if (sec !== this._lastTickSec) {
-        this._lastTickSec = sec;
-        DesktopBridge.emitEvent('diandao-stage-tick', {
-          type: 'countdown', state: 'running', remain, total: t.total, ts: Date.now(),
-        });
-      }
-    }
-  },
-
-  renderTimer() {
-    const e = this.els;
-    const t = this.timer;
-    const r = Math.max(0, t.remain);
-    const urgent = t.state === 'running' && r <= 10 && r > 0;
-    const running = t.state === 'running';
-    const paused = t.state === 'paused';
-    document.body.dataset.timer = running ? (urgent ? 'urgent' : 'running') : (paused ? 'paused' : 'idle');
-    const root = e.root;
-    root.classList.toggle('timer-on', running || paused);
-    root.classList.toggle('urgent', urgent);
-    root.classList.toggle('paused', paused);
-    const prog = t.total > 0 ? clamp(r / t.total, 0, 1) : 0;
-    if (e.ringBar) e.ringBar.style.strokeDashoffset = String(ORB_RING_C * (1 - prog));
-    e.timerBtn.title = running ? '暂停计时并收起大屏倒计时' : (paused ? '继续计时并显示大屏倒计时' : '开始课堂计时并显示大屏倒计时');
-    e.timerBtn.setAttribute('aria-pressed', running ? 'true' : 'false');
-  },
-
-  playChime() {
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      const ac = new AC();
-      const now = ac.currentTime;
-      [880, 1174.66, 1318.51].forEach((freq, i) => {
-        const o = ac.createOscillator();
-        const g = ac.createGain();
-        o.type = 'sine'; o.frequency.value = freq;
-        const at = now + i * 0.18;
-        g.gain.setValueAtTime(0.0001, at);
-        g.gain.exponentialRampToValueAtTime(0.18, at + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, at + 1.2);
-        o.connect(g); g.connect(ac.destination);
-        o.start(at); o.stop(at + 1.3);
-      });
-      setTimeout(() => { try { ac.close(); } catch (err) { /* ignore */ } }, 2600);
-    } catch (err) { /* 音频不可用时静默 */ }
-  },
-
-  /* ---------- 跨窗口同步 ---------- */
-  onPeerSync(info) {
-    if (!info || info.from === 'orb') return;
-    clearTimeout(this._syncTimer);
-    this._syncTimer = setTimeout(() => {
-      this._applyingRemote = true;
-      try {
-        this.refreshFromStore();
-      } finally {
-        this._applyingRemote = false;
-      }
-    }, 50);
   },
 
   /* ---------- 进入主控台 ---------- */
@@ -674,16 +414,20 @@ const Orb = {
     this.collapse();
   },
 
+  /* ---------- 跨窗口同步 ---------- */
+  onPeerSync(info) {
+    if (!info || info.from === 'orb') return;
+    clearTimeout(this._syncTimer);
+    this._syncTimer = setTimeout(() => {
+      if (this.rolling) return;
+      this.refreshFromStore();
+    }, 50);
+  },
+
   bind() {
     const e = this.els;
     this.bindHover();
+    e.draw.addEventListener('click', () => this.startDraw());
     e.home.addEventListener('click', () => this.goHome());
-    e.draw.addEventListener('click', () => {
-      if (e.draw.classList.contains('reset')) this.resetRound();
-      else this.draw();
-    });
-    e.undo.addEventListener('click', () => this.undo());
-    e.group.addEventListener('click', () => this.runGroup());
-    e.timerBtn.addEventListener('click', () => this.toggleTimer());
   },
 };

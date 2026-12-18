@@ -1328,7 +1328,9 @@ const FateDraw = {
       this.hideResult();
       this.state = 'idle';
       this.renderStatus();
+      return true;
     }
+    return false;
   },
 };
 

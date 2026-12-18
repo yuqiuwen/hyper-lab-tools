@@ -25,6 +25,7 @@ const Stage = {
       time: $('#st-time'),
       tlabel: $('#st-tlabel'),
       ringBar: $('#st-ring-bar'),
+      closeBtn: $('#st-close'),
     };
     // 大屏层固定用深色玻璃底（stage.css），不跟随应用主题
     document.documentElement.dataset.theme = 'dark';
@@ -32,6 +33,23 @@ const Stage = {
     DesktopBridge.onEvent('diandao-stage', (p) => this.show(p));
     DesktopBridge.onEvent('diandao-stage-tick', (p) => this.tick(p));
     DesktopBridge.stageReady().then((p) => { if (p) this.show(p); }).catch(() => { /* 非桌面环境 */ });
+    // 抽人结果可关闭：点关闭按钮、点任意处、或按 Esc
+    this.els.closeBtn.addEventListener('click', (e) => { e.stopPropagation(); this.close(); });
+    this.els.root.addEventListener('click', () => {
+      if (this.els.root.classList.contains('draw-mode') && this.els.root.classList.contains('on')) this.close();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this.els.root.classList.contains('on')) this.close();
+    });
+  },
+
+  /* 立即收起并通知 Rust 隐藏大屏层 */
+  close() {
+    this.clearTimers();
+    const root = this.els.root;
+    root.classList.remove('on', 'draw-mode', 'timer-mode', 'urgent', 'done');
+    this.payload = null;
+    DesktopBridge.stageHide();
   },
 
   clearTimers() {
@@ -80,7 +98,7 @@ const Stage = {
       e.meta.textContent = `本轮剩余 ${p.remaining} / ${p.total} 人`;
     }
 
-    this.hideTimer = setTimeout(() => DesktopBridge.stageHide(), 5200);
+    this.hideTimer = setTimeout(() => this.close(), 5200);
   },
 
   /* ---------- 大号倒计时 ---------- */
@@ -101,7 +119,7 @@ const Stage = {
       clearTimeout(this.hideTimer);
       this.renderCountdown(0, p.total, 'done');
       clearTimeout(this.doneTimer);
-      this.doneTimer = setTimeout(() => DesktopBridge.stageHide(), 4000);
+      this.doneTimer = setTimeout(() => this.close(), 4000);
       return;
     }
     this.renderCountdown(p.remain, p.total, p.state || 'running');

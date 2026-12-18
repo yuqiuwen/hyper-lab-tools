@@ -74,6 +74,7 @@ fn main() {
             show_orb,
             hide_orb,
             orb_layout,
+            orb_pointer_inside,
             focus_main,
             stage_show,
             stage_ready,
@@ -147,7 +148,7 @@ async fn orb_layout(
 async fn stage_show(app: AppHandle, payload: serde_json::Value) -> Result<(), String> {
     run_on_main(app, move |a| {
         *a.state::<StageState>().0.lock().unwrap() = Some(payload.clone());
-        show_stage(a)?;
+        show_stage(a, Some(payload.clone()))?;
         let _ = a.emit("diandao-stage", &payload);
         Ok(())
     })
@@ -165,6 +166,23 @@ async fn stage_hide(app: AppHandle) -> Result<(), String> {
         // 收起后清空待显示内容：stage 页面之后重新创建时不会把旧结果再弹出来
         *a.state::<StageState>().0.lock().unwrap() = None;
         hide_stage(a)
+    })
+}
+
+/// 真实鼠标当前是否还在悬浮球窗口范围内（前端定时轮询：收不到 mouseleave 时也能自动收回）
+#[tauri::command]
+async fn orb_pointer_inside(app: AppHandle) -> Result<bool, String> {
+    run_on_main(app, |a| {
+        let Some(win) = a.get_webview_window(ORB_LABEL) else { return Ok(false) };
+        let pos = a.cursor_position().map_err(|e| e.to_string())?;
+        let wpos = win.outer_position().map_err(|e| e.to_string())?;
+        let wsize = win.outer_size().map_err(|e| e.to_string())?;
+        let left = wpos.x as f64;
+        let top = wpos.y as f64;
+        let right = left + wsize.width as f64;
+        let bottom = top + wsize.height as f64;
+        let inside = pos.x >= left && pos.x <= right && pos.y >= top && pos.y <= bottom;
+        Ok(inside)
     })
 }
 
@@ -486,6 +504,7 @@ fn create_stage(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .transparent(true)
         .focused(false)
         .visible(false)
+        .accept_first_mouse(true)
         .build()?;
     #[cfg(target_os = "macos")]
     {
@@ -501,7 +520,7 @@ fn create_stage(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(win)
 }
 
-fn show_stage(app: &AppHandle) -> Result<(), String> {
+fn show_stage(app: &AppHandle, stage_state: Option<serde_json::Value>) -> Result<(), String> {
     let win = match app.get_webview_window(STAGE_LABEL) {
         Some(w) => w,
         None => create_stage(app).map_err(|e| e.to_string())?,
@@ -517,8 +536,13 @@ fn show_stage(app: &AppHandle) -> Result<(), String> {
         let _ = win.set_position(PhysicalPosition::new(p.x, p.y));
         let _ = win.set_size(PhysicalSize::new(s.width, s.height));
     }
-    // 大屏层只展示不接收点击：鼠标事件穿透到下面的 PPT，悬浮球仍然可点
-    let _ = win.set_ignore_cursor_events(true);
+    // 抽人结果可点击关闭（关闭按钮 / 点任意处），倒计时保持点击穿透让鼠标落回 PPT
+    let interactive = stage_state
+        .as_ref()
+        .and_then(|v| v.get("type"))
+        .and_then(|v| v.as_str())
+        == Some("draw");
+    let _ = win.set_ignore_cursor_events(!interactive);
     #[cfg(target_os = "macos")]
     {
         use tauri_nspanel::ManagerExt;

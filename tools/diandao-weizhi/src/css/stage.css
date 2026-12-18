@@ -15,7 +15,8 @@ body.stage-body {
 .st-root {
   position: relative; width: 100vw; height: 100vh;
   display: none; align-items: center; justify-content: center;
-  background: rgba(10, 12, 18, .46);
+  /* 足够不透明的深色幕布：盖住 PPT 内容，只让大字与签文成为焦点 */
+  background: radial-gradient(ellipse at 50% 45%, rgba(14, 17, 26, .91), rgba(6, 8, 12, .96));
 }
 .st-root.on { display: flex; animation: stFade .22s ease both; }
 @keyframes stFade { from { opacity: 0; } to { opacity: 1; } }
@@ -98,6 +99,25 @@ body.stage-body {
 .st-root.urgent .st-time { color: #ffb3c0; }
 .st-root.done .st-time { font-size: min(13vh, 11vw); letter-spacing: .08em; }
 .st-root.done .st-tlabel { color: #ffc9d2; }
+
+/* 抽人结果时的关闭入口（倒计时保持点击穿透，不显示） */
+.st-close, .st-hint { display: none; }
+.st-root.draw-mode .st-close {
+  display: inline-flex; align-items: center; gap: 8px;
+  position: absolute; top: 3.2vh; right: 3.2vw; z-index: 8;
+  height: 46px; padding: 0 20px 0 16px; border-radius: 999px;
+  background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .3);
+  color: #fff; font-family: inherit; font-size: 15px; font-weight: 650; letter-spacing: .04em;
+  cursor: pointer; outline: none; transition: background .14s ease, transform .12s ease;
+}
+.st-root.draw-mode .st-close:hover { background: rgba(255, 255, 255, .26); }
+.st-root.draw-mode .st-close:active { transform: scale(.96); }
+.st-close svg { width: 16px; height: 16px; display: block; }
+.st-root.draw-mode .st-hint {
+  display: block; position: absolute; left: 0; right: 0; bottom: 4.5vh; z-index: 7;
+  text-align: center; font-size: clamp(12px, 1.1vw, 15px); letter-spacing: .08em;
+  color: rgba(255, 255, 255, .58);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .st-root.on, .st-name { animation: none; }
