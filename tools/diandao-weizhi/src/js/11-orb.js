@@ -1,17 +1,20 @@
-/* ============ 贴边悬浮球：收起半圆 → 悬停展开圆形遥控器 ============
+/* ============ 贴边悬浮球：收起把手 → 悬停展开胶囊条 ============
  * 独立透明小窗加载 orb.html，与主窗口共用 localStorage 里的同一份数据。
- * 展开后只有两个入口：左侧「抽 1 人」（把抽取交给大屏层播放与主界面「随便点」完全一致的 FateDraw
- * 解码动效，抽完自动收回半圆）、右侧「中控台」（调用 focus_main 回到主窗口并收回半圆）。
- * 按钮文案与奖池判断沿用 FateDraw 的存储结构（toolStates['fate-draw'][classId]）；
- * 真正的抽取、解码动效、翻牌揭晓与点名记录写入都在大屏层的 FateDraw 里完成，保证与 HTML 版同源同效。
- * 窗口尺寸 / 贴边位置由 Rust 的 orb_layout 控制；拖动松手后 Rust 吸附并广播 orb-snapped。
+ * 收起态是贴边的竖向把手，展开后是一条横向胶囊：拖动握把 + 橙色「抽 N 人」主按钮（没有单独的中控台按钮）。
+ * 在把手或胶囊上点右键弹出选项菜单：「进入中控台」（调用 focus_main 回主窗口并收回）/「关闭悬浮球」
+ * （调用 hide_orb 隐藏，需要时点主窗口顶栏的悬浮球图标重新唤出）。
+ * 点「抽 N 人」把抽取交给大屏层播放与主界面「随便点」完全一致的 FateDraw 解码动效，抽完自动收回；
+ * 按钮文案与奖池判断沿用 FateDraw 的存储结构（toolStates['fate-draw'][classId]），
+ * 真正的抽取、解码动效、翻牌揭晓与点名记录写入都在大屏层的 FateDraw 里完成。
+ * 窗口尺寸 / 贴边位置由 Rust 的 orb_layout 控制（收起 44×76 / 展开 212×76 / 右键菜单 356×76）；
+ * 拖动松手后 Rust 吸附并广播 orb-snapped。
  * 悬停 / 移出除了 DOM 事件外，还用 Rust 的 orb_pointer_inside 轮询真实鼠标位置，
- * 避免某些情况下收不到 mouseleave 导致圆盘一直展开不收回。
+ * 避免某些情况下收不到 mouseleave 导致悬浮条一直展开不收回。
  */
 const ORB_PREFS_KEY = 'diandao.orb.v1';
 const ORB_HOVER_IN_MS = 60;           // 鼠标移入把手后多久展开
-const ORB_HOVER_OUT_MS = 460;         // 鼠标移出圆盘后多久收回
-const ORB_HOVER_GUARD_MS = 520;       // 刚展开时的保护期：窗口改尺寸可能触发一次假 mouseleave
+const ORB_HOVER_OUT_MS = 460;         // 鼠标移出窗口后多久收回
+const ORB_HOVER_GUARD_MS = 520;       // 刚展开 / 打开菜单时的保护期：窗口改尺寸可能触发一次假 mouseleave
 const ORB_POINTER_POLL_MS = 120;      // 轮询真实鼠标位置的间隔
 
 const Orb = {
@@ -19,6 +22,7 @@ const Orb = {
   edge: 'right',
   centerY: null,
   expanded: false,
+  menuOpen: false,
   classId: null,
   students: [],
   drawn: [],
@@ -41,9 +45,12 @@ const Orb = {
       root: $('#orb'),
       handle: $('#orb-handle'),
       panel: $('#orb-panel'),
+      grip: $('#orb-grip'),
       draw: $('#orb-draw'),
       drawLabel: $('#orb-draw .orb-lbl'),
+      menu: $('#orb-menu'),
       home: $('#orb-home'),
+      closeBtn: $('#orb-close'),
       toast: $('#orb-toast'),
     };
     const prefs = this.readPrefs();
@@ -76,8 +83,8 @@ const Orb = {
     document.documentElement.dataset.theme = theme;
   },
 
-  async applyLayout(expanded) {
-    const res = await DesktopBridge.orbLayout(expanded, this.edge, this.centerY);
+  async applyLayout(expanded, menu) {
+    const res = await DesktopBridge.orbLayout(expanded, this.edge, this.centerY, !!menu);
     if (res && typeof res === 'object') {
       if (res.edge === 'left' || res.edge === 'right') { this.edge = res.edge; document.body.dataset.edge = this.edge; }
       if (typeof res.centerY === 'number') this.centerY = res.centerY;
@@ -106,14 +113,17 @@ const Orb = {
       if (e.button === 0 || e.pointerType === 'touch') this.expand();
     });
     handle.addEventListener('click', () => this.expand());
-    // 在圆盘外圈 / 细缝按下表示要拖动：拖动期间不要因为鼠标离开而收起
-    this.els.panel.addEventListener('mousedown', (e) => {
-      if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-tauri-drag-region')) {
-        this._dragGuardUntil = Date.now() + 2500;
-      }
+    // 在握把上按下表示要拖动：拖动期间不要因为鼠标离开而收起
+    this.els.grip.addEventListener('mousedown', () => { this._dragGuardUntil = Date.now() + 2500; });
+    // 右键任意位置弹出选项菜单（代替原来的中控台按钮）
+    root.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      this.onContextMenu();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.expanded) this.collapse();
+      if (e.key !== 'Escape') return;
+      if (this.menuOpen) this.closeMenu();
+      else if (this.expanded) this.collapse();
     });
   },
 
@@ -179,7 +189,7 @@ const Orb = {
     this.expanded = true;
     this.els.root.classList.add('expanded');
     this.refreshFromStore();
-    await this.applyLayout(true);
+    await this.applyLayout(true, this.menuOpen);
   },
 
   async collapse() {
@@ -188,8 +198,36 @@ const Orb = {
     this.hoverIn = 0;
     clearTimeout(this.hoverOut);
     this.expanded = false;
-    this.els.root.classList.remove('expanded');
-    await this.applyLayout(false);
+    this.menuOpen = false;
+    this.els.root.classList.remove('expanded', 'menu-open');
+    await this.applyLayout(false, false);
+  },
+
+  /* ---------- 右键菜单：进入中控台 / 关闭悬浮球 ---------- */
+  async onContextMenu() {
+    if (!this.expanded) {
+      await this.expand();
+      await this.openMenu();
+      return;
+    }
+    if (this.menuOpen) await this.closeMenu();
+    else await this.openMenu();
+  },
+
+  async openMenu() {
+    if (this.menuOpen) return;
+    this.menuOpen = true;
+    this.hoverGuardUntil = Date.now() + ORB_HOVER_GUARD_MS;
+    this._pointerOutsideSince = 0;
+    this.els.root.classList.add('menu-open');
+    await this.applyLayout(true, true);
+  },
+
+  async closeMenu(relayout = true) {
+    if (!this.menuOpen) return;
+    this.menuOpen = false;
+    this.els.root.classList.remove('menu-open');
+    if (relayout && this.expanded) await this.applyLayout(true, false);
   },
 
   refreshFromStore() {
@@ -259,7 +297,7 @@ const Orb = {
     e.draw.title = `奖池剩余 ${pool.length} / ${total} 人`;
   },
 
-  /* 圆盘中央短暂提示（出错提醒等），结束后自动消失 */
+  /* 胶囊中央短暂提示（出错提醒等），结束后自动消失 */
   toastCenter(text, tone, ms = 1800) {
     const t = this.els.toast;
     if (!t) return;
@@ -311,10 +349,23 @@ const Orb = {
     DesktopBridge.stageHide();
   },
 
-  /* ---------- 进入主控台 ---------- */
+  /* ---------- 右键菜单项：进入中控台 / 关闭悬浮球 ---------- */
   async goHome() {
     await DesktopBridge.focusMain();
-    this.collapse();
+    await this.collapse();
+  },
+
+  /* 关闭悬浮球：隐藏窗口并把布局复位成收起态，之后点主窗口顶栏的悬浮球图标可重新唤出 */
+  async closeOrb() {
+    clearTimeout(this.hoverIn);
+    clearTimeout(this.hoverOut);
+    this.hoverIn = 0;
+    this.hoverOut = 0;
+    this.expanded = false;
+    this.menuOpen = false;
+    this.els.root.classList.remove('expanded', 'menu-open');
+    await DesktopBridge.hideOrb();
+    await this.applyLayout(false, false);
   },
 
   /* ---------- 跨窗口同步 ---------- */
@@ -329,5 +380,6 @@ const Orb = {
     this.bindHover();
     e.draw.addEventListener('click', () => this.startDraw());
     e.home.addEventListener('click', () => this.goHome());
+    e.closeBtn.addEventListener('click', () => this.closeOrb());
   },
 };

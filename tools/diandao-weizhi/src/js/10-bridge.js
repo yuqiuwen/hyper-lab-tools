@@ -27,12 +27,13 @@ const DesktopBridge = {
   toggleOrb() { return this.invoke('toggle_orb'); },
   showOrb() { return this.invoke('show_orb'); },
   hideOrb() { return this.invoke('hide_orb'); },
-  /* 收起 / 展开悬浮球窗口；返回 { edge, centerY, expanded }（经 Rust 贴边与夹取后的实际位置） */
-  orbLayout(expanded, edge, centerY) {
+  /* 收起 / 展开悬浮球窗口；menu=true 时窗口向屏幕内侧加宽显示右键菜单；返回 { edge, centerY, expanded, menu } */
+  orbLayout(expanded, edge, centerY, menu) {
     return this.invoke('orb_layout', {
       expanded: !!expanded,
       edge: edge === 'left' ? 'left' : 'right',
       centerY: typeof centerY === 'number' && isFinite(centerY) ? centerY : null,
+      menu: !!menu,
     });
   },
   /* 真实鼠标当前是否还在悬浮球窗口内（用于 mouseleave 丢失时兜底收起 / 悬停展开） */

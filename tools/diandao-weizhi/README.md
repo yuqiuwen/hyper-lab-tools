@@ -18,13 +18,13 @@ tools/diandao-weizhi/
 ├── 使用说明.txt                给老师看的操作说明
 ├── src/
 │   ├── index.template.html    主界面模板（含桌面版专属的顶栏「悬浮球」按钮）
-│   ├── orb.template.html      贴边悬浮球窗口模板（body.orb-body：半圆把手 + 圆形遥控器）
+│   ├── orb.template.html      贴边悬浮球窗口模板（body.orb-body：收起竖向把手 + 展开胶囊条 + 右键菜单）
 │   ├── stage.template.html    大屏展示层模板（body.stage-body：#st-fate 挂载 FateDraw 解码舞台 + 大号倒计时）
 │   ├── css/                   base / shell / console / roster / fate / group / orb / stage
 │   └── js/
 │       ├── 00-util.js … 09-console.js   应用逻辑（点名、计时、分组、名单、主控台）
 │       ├── 10-bridge.js       DesktopBridge：Tauri 命令调用 + 跨窗口同步
-│       ├── 11-orb.js          Orb：悬浮球的展开收起、抽人入口（把抽取交给大屏层）/ 中控台入口
+│       ├── 11-orb.js          Orb：悬浮球的展开收起、抽人入口（把抽取交给大屏层）、右键菜单（进入中控台 / 关闭悬浮球）
 │       └── 12-stage.js        Stage：大屏层挂载 FateDraw 播放抽人动效、倒计时渲染、关闭与清理
 ├── scripts/make-icons.py      重新生成应用图标（rsvg-convert + Pillow + iconutil）
 └── src-tauri/
@@ -38,35 +38,40 @@ tools/diandao-weizhi/
 
 ## 贴边悬浮球是怎么工作的
 
-- **三个窗口、一份数据**：主窗口 `main`、悬浮球 `orb`（36×72 收起半圆 / 208×208 展开圆盘）、大屏层 `stage`
+- **三个窗口、一份数据**：主窗口 `main`、悬浮球 `orb`（44×76 收起把手 / 212×76 展开胶囊条 / 356×76 右键菜单）、大屏层 `stage`
   （全屏；抽人动效与结果可点击关闭，倒计时点击穿透）同源，共用 `localStorage['lingxi-classroom.v2']`。
   悬浮球与大屏层读写的是与主窗口完全相同的存储结构：
   - 点名：`toolStates['fate-draw'][classId]`（`drawnIds / undoStack / recent / settings`），
     抽取、签文规则、多人 `batchId` 整批撤回、2 小时自动过期全部由 `FateDraw` 自己完成；
   - 悬浮球位置偏好：`localStorage['diandao.orb.v1']`（`{ edge, centerY }`）。
-- **展开与收起**：收起窗口 36×72（透明留白 + 30×60 半圆把手，留白让悬停/点击更好命中）；展开 208×208，
-  只有左右两片 180° 半圆（用 `clip-path` 裁切）：左侧「抽 1 人」（橙）、右侧「中控台」（灰）。
-  悬停 60ms 后展开、移出 460ms 后收起（拖动期间不收起），展开后 520ms 为保护期，避免窗口改尺寸触发一次假
-  `mouseleave` 把圆盘立刻收起；把手同时监听 `pointerdown` 与 `click`，面板未激活时第一次点击也能立即展开。
-  每次切换调用 Rust 的 `orb_layout(expanded, edge, centerY)` 调整窗口尺寸与贴边位置。
+- **展开与收起**：收起窗口 44×76，贴边的竖向圆角把手 32×56（四角星标志，透明留白让悬停/点击更好命中）；
+  展开 212×76，贴边的横向胶囊条（204×64）：靠屏幕内侧是拖动握把（`data-tauri-drag-region`，六点图标），
+  靠屏幕边缘是橙色「抽 N 人」主按钮——不再有单独的「中控台」按钮，也不再是圆形。
+  悬停 60ms 后展开、移出 460ms 后收起（拖动期间不收起），展开 / 打开菜单后 520ms 为保护期，避免窗口改尺寸触发一次假
+  `mouseleave` 把胶囊条立刻收起；把手同时监听 `pointerdown` 与 `click`，面板未激活时第一次点击也能立即展开。
+  每次切换调用 Rust 的 `orb_layout(expanded, edge, centerY, menu)` 调整窗口尺寸与贴边位置。
+- **右键菜单**：在把手或胶囊条上点右键（`contextmenu`）弹出两行菜单：「进入中控台」调用 `focus_main` 显示并聚焦主窗口后收回；
+  「关闭悬浮球」调用 `hide_orb` 隐藏窗口并把布局复位成收起态（之后点主窗口顶栏的悬浮球图标可重新唤出）。
+  菜单打开时窗口向屏幕内侧加宽 144px（212 → 356，高度不变，贴边一侧与竖直位置都不动），右边缘时菜单在胶囊左侧、左边缘镜像；
+  再点右键 / Esc / 鼠标移出自动收起都会关闭菜单并把窗口缩回 212。
 - **鼠标位置轮询兜底**：`orb.html` 每 120ms 调 `orb_pointer_inside`（Rust 在主线程读 `app.cursor_position()`
   与悬浮球窗口矩形比较），鼠标不在窗口内超过 460ms 就收起、在窗口内就展开——即使系统没派发
-  `mouseleave`，圆盘也不会一直挂着不收。
+  `mouseleave`，胶囊条也不会一直挂着不收。
 - **抽人动效（与 HTML 版同一套）**：点「抽 1 人」后悬浮球只做校验并调 `stage_show({ type: 'draw', animate: true, classId })`，
-  随即收回半圆；大屏层收到后把主界面「随便点」的 `FateDraw` 原样挂载进 `#st-fate`（`Stage.startDraw()` 构造与
+  随即收回把手；大屏层收到后把主界面「随便点」的 `FateDraw` 原样挂载进 `#st-fate`（`Stage.startDraw()` 构造与
   `App.makeToolContext('fate-draw')` 同形的上下文，调用 `FateDraw.mount()` 后自动 `autoDraw()`），所以播放的就是
   HTML 版同一套动效：Anime.js 驱动解码进度、Canvas 光点聚合成姓名笔画、字符噪声、游离单字、HUD「盲盒开奖中… /
   马上开奖… / 天选之子已就位」、翻牌揭晓姓名卡与命运签（多人则每位一张小卡逐个翻牌），抽取与点名记录写入也走
   `FateDraw` 自己的 `commitDraw()` / `persist()`。因此 `web/stage.html` 也内联了 `fate.css` 与 `anime.min.js`；
   大屏里隐藏主界面的顶栏操作、底部胶囊、结果按钮与结束浮层，底色沿用点名页的冷雾蓝 / 深碳蓝（跟随应用主题）。
-  揭晓后点任意处、右上角「关闭」或 Esc 收起；解码中点任意处不打断，按 Esc 取消本次开奖（不写入记录）。
-  本轮抽完时左侧变成「重置本轮」，再点清空本轮进度并收起大屏；多人模式沿用已保存的人数设置。
-- **中控台**：点右侧半圆调用 `focus_main` 显示并聚焦主窗口，然后收回半圆。
-- **拖动吸附**：按住圆盘外圈 / 中间细缝（`data-tauri-drag-region`）拖动，`WindowEvent::Moved` 防抖 260ms 后由 Rust
+  揭晓后点任意处、右上角「关闭」或 Esc 收起，8 秒无操作也会自动收起；解码中点任意处不打断，按 Esc 取消本次开奖（不写入记录）。
+  本轮抽完时主按钮变成「重置本轮」，再点清空本轮进度并收起大屏；多人模式沿用已保存的人数设置。
+- **拖动吸附**：按住胶囊条的握把（`data-tauri-drag-region`）拖动，`WindowEvent::Moved` 防抖 260ms 后由 Rust
   按所在显示器判断左 / 右边缘并 `set_position`，再广播 `orb-snapped` 让页面记住新位置。
 - **大屏展示**：`stage_show(payload)` 把内容存档到 Rust 的 `StageState` 并广播 `diandao-stage`；
-  `stage.html` 首次加载用 `stage_ready` 拉取待显示内容。`draw` 挂载 `FateDraw` 播放完整动效并等待关闭（不自动收起），
-  `FateDraw.reveal()` 结束时通过 `onReveal` 回调把底部提示从「按 Esc 取消开奖」换成「点击任意处或按 Esc 关闭」；
+  `stage.html` 首次加载用 `stage_ready` 拉取待显示内容。`draw` 挂载 `FateDraw` 播放完整动效，
+  `FateDraw.reveal()` 结束时通过 `onReveal` 回调把底部提示从「按 Esc 取消开奖」换成「点击任意处或按 Esc 关闭，8 秒后自动收起」，
+  并启动 8 秒自动收起定时器（手动关闭 / 新抽人 / 收到隐藏事件都会清掉它）；
   `countdown`（预留）由 `diandao-stage-tick` 更新，保持点击穿透，归零显示「时间到」4 秒后收起。
   抽人时 Rust 把大屏层 `set_ignore_cursor_events(false)` 以接收点击，倒计时再切回 `true` 穿透。
   `stage_hide` 除隐藏窗口外还会广播 `diandao-stage-hide`，大屏层收到后停止动效并卸载 `FateDraw`

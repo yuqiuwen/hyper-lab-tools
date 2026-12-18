@@ -9,25 +9,32 @@
 </head>
 <body class="orb-body" data-edge="right">
 <div id="orb" class="orb-root">
-  <button id="orb-handle" class="orb-handle" type="button" title="点到为止 · 悬停或点击展开" aria-label="展开悬浮球">
+  <button id="orb-handle" class="orb-handle" type="button" title="点到为止 · 左键展开，右键更多" aria-label="展开悬浮球">
     <span class="orb-handle-logo" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6Q13.2 10.8 21.4 12Q13.2 13.2 12 21.4Q10.8 13.2 2.6 12Q10.8 10.8 12 2.6Z"/></svg>
     </span>
   </button>
-  <div id="orb-panel" class="orb-panel" data-tauri-drag-region title="按住外圈空白处拖动，松手自动贴边">
-    <button id="orb-draw" class="orb-half orb-h-left" type="button" aria-label="抽 1 人">
-      <span class="orb-face">
+  <div id="orb-panel" class="orb-panel">
+    <div id="orb-menu" class="orb-menu" role="menu" aria-label="悬浮球菜单">
+      <button id="orb-home" class="orb-menu-item" type="button" role="menuitem">
+        <span class="orb-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/></svg></span>
+        <span>进入中控台</span>
+      </button>
+      <button id="orb-close" class="orb-menu-item danger" type="button" role="menuitem">
+        <span class="orb-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></span>
+        <span>关闭悬浮球</span>
+      </button>
+    </div>
+    <div class="orb-bar">
+      <div id="orb-grip" class="orb-grip" data-tauri-drag-region title="按住拖动，松手自动贴边" aria-label="拖动悬浮球">
+        <svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="2.5" r="1.5"/><circle cx="7.5" cy="2.5" r="1.5"/><circle cx="2.5" cy="8" r="1.5"/><circle cx="7.5" cy="8" r="1.5"/><circle cx="2.5" cy="13.5" r="1.5"/><circle cx="7.5" cy="13.5" r="1.5"/></svg>
+      </div>
+      <button id="orb-draw" class="orb-draw" type="button" aria-label="抽 1 人">
         <span class="orb-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8l2.2 5.9L20 11l-5.8 2.3L12 19.2l-2.2-5.9L4 11l5.8-2.3L12 2.8z"/><path d="M19 17.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z" stroke-width="1.4"/></svg></span>
         <span class="orb-lbl">抽 1 人</span>
-      </span>
-    </button>
-    <button id="orb-home" class="orb-half orb-h-right" type="button" aria-label="进入中控台">
-      <span class="orb-face">
-        <span class="orb-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/></svg></span>
-        <span class="orb-lbl">中控台</span>
-      </span>
-    </button>
-    <div id="orb-toast" class="orb-toast" role="status" aria-live="polite"></div>
+      </button>
+      <div id="orb-toast" class="orb-toast" role="status" aria-live="polite"></div>
+    </div>
   </div>
 </div>
 <script>window.__DIANDAO_ORB__ = true;</script>

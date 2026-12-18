@@ -3,8 +3,9 @@
 // 窗口：
 //   - main ：完整课堂工具（web/index.html）
 //   - orb  ：贴边悬浮球（web/orb.html）。透明无边框置顶小窗：收起时是贴在屏幕左/右边缘的
-//            半圆把手（28×56），悬停或点击展开成圆形遥控器（208×208）；拖动松手后自动吸附到
-//            最近的左/右屏幕边缘。
+//            竖向把手（44×76 窗口内的 32×56 圆角把手），悬停或点击展开成横向胶囊条
+//            （212×76：拖动握把 + 「抽 N 人」主按钮）；右键弹出菜单时向屏幕内侧加宽到 356×76。
+//            拖动松手后自动吸附到最近的左/右屏幕边缘。
 //   - stage：大屏展示层（web/stage.html）。覆盖整块屏幕的透明窗口，浮在 PPT 全屏之上：
 //            抽人时直接挂载主界面「随便点」的 FateDraw 解码舞台播放同一套动效（可点击关闭），
 //            倒计时保持点击穿透。
@@ -34,11 +35,14 @@ use tauri::{
 const ORB_LABEL: &str = "orb";
 const STAGE_LABEL: &str = "stage";
 
-/// 圆形遥控器展开后的窗口边长（逻辑像素，与 orb.css 的 208×208 对应）
-const ORB_EXPANDED: f64 = 208.0;
-/// 收起时的半圆把手窗口尺寸（逻辑像素）：30×60 把手 + 四周透明留白，悬停/点击更容易命中
-const ORB_COLLAPSED_W: f64 = 36.0;
-const ORB_COLLAPSED_H: f64 = 72.0;
+/// 展开后的横向胶囊条窗口尺寸（逻辑像素，与 orb.css 的 212×76 对应）
+const ORB_EXPANDED_W: f64 = 212.0;
+const ORB_EXPANDED_H: f64 = 76.0;
+/// 右键菜单打开时向屏幕内侧加宽的宽度（与 orb.css 的 356×76 对应：212 + 144）
+const ORB_MENU_EXTRA_W: f64 = 144.0;
+/// 收起时的贴边把手窗口尺寸（逻辑像素，与 orb.css 的 44×76 对应）
+const ORB_COLLAPSED_W: f64 = 44.0;
+const ORB_COLLAPSED_H: f64 = 76.0;
 /// 悬浮球被拖动后，多久没有新的移动事件就认为松手、执行边缘吸附（毫秒）
 const SNAP_DELAY_MS: u64 = 260;
 /// NSStatusWindowLevel = 25：高于普通全屏窗口，低于屏幕保护层
@@ -133,15 +137,18 @@ async fn hide_orb(app: AppHandle) -> Result<(), String> {
     run_on_main(app, |a| hide_orb_inner(a))
 }
 
-/// 调整悬浮球窗口大小与位置（收起半圆 / 展开圆盘），返回吸附后的实际位置
+/// 调整悬浮球窗口大小与位置（收起把手 / 展开胶囊条 / 右键菜单加宽），返回吸附后的实际位置
 #[tauri::command]
 async fn orb_layout(
     app: AppHandle,
     expanded: bool,
     edge: String,
     center_y: Option<f64>,
+    menu: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    run_on_main(app, move |a| apply_orb_layout(a, expanded, &edge, center_y))
+    run_on_main(app, move |a| {
+        apply_orb_layout(a, expanded, &edge, center_y, menu.unwrap_or(false))
+    })
 }
 
 /// 显示大屏层并展示内容；payload 会同时存档，供刚创建的 stage 页面加载后主动拉取
@@ -278,7 +285,7 @@ fn create_orb(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     configure_orb(&win);
     // 先放到右边缘中部；前端读到上次保存的位置后会立刻再调一次 orb_layout 校正
-    let _ = apply_orb_layout(app, false, "right", None);
+    let _ = apply_orb_layout(app, false, "right", None, false);
     show_orb_window(app, &win)?;
     Ok(())
 }
@@ -325,12 +332,14 @@ fn setup_panel(panel: &tauri_nspanel::Panel, with_shadow: bool) {
 }
 
 /// 按屏幕边缘与竖直中心位置摆放悬浮球窗口。
-/// edge: "left" / "right"；center_y: 相对所在屏幕顶部的逻辑像素（None 表示屏幕竖直居中）。
+/// edge: "left" / "right"；center_y: 相对所在屏幕顶部的逻辑像素（None 表示屏幕竖直居中）；
+/// menu: 右键菜单打开时窗口向屏幕内侧加宽（靠屏幕边缘的一侧保持不动，竖直位置不变）。
 fn apply_orb_layout(
     app: &AppHandle,
     expanded: bool,
     edge: &str,
     center_y: Option<f64>,
+    menu: bool,
 ) -> Result<serde_json::Value, String> {
     let win = app
         .get_webview_window(ORB_LABEL)
@@ -349,8 +358,12 @@ fn apply_orb_layout(
     let mpos = mon.position();
     let msize = mon.size();
 
+    let menu_open = expanded && menu;
     let (lw, lh) = if expanded {
-        (ORB_EXPANDED, ORB_EXPANDED)
+        (
+            ORB_EXPANDED_W + if menu_open { ORB_MENU_EXTRA_W } else { 0.0 },
+            ORB_EXPANDED_H,
+        )
     } else {
         (ORB_COLLAPSED_W, ORB_COLLAPSED_H)
     };
@@ -388,6 +401,7 @@ fn apply_orb_layout(
         "edge": edge,
         "centerY": actual_cy,
         "expanded": expanded,
+        "menu": menu_open,
     }))
 }
 
@@ -431,8 +445,8 @@ fn snap_orb(app: &AppHandle) -> Result<(), String> {
     let pos = win.outer_position().map_err(|e| e.to_string())?;
     let size = win.outer_size().map_err(|e| e.to_string())?;
 
-    let win_w = (ORB_EXPANDED * scale).round() as i32;
-    let win_h = win_w;
+    let win_w = (ORB_EXPANDED_W * scale).round() as i32;
+    let win_h = (ORB_EXPANDED_H * scale).round() as i32;
     let center_x = pos.x as f64 + size.width as f64 / 2.0;
     let mid_x = mpos.x as f64 + msize.width as f64 / 2.0;
     let edge = if center_x < mid_x { "left" } else { "right" };

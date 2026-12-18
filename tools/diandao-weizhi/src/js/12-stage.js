@@ -2,7 +2,8 @@
  * 独立透明覆盖窗加载 stage.html，内容由悬浮球通过 stage_show（存档 + 事件）下发：
  *   - type: 'draw'      → 直接挂载主界面「随便点」的 FateDraw 解码舞台，播放与 HTML 版完全一致的
  *                        动效（光点聚合姓名笔画 / 字符噪声 / 游离字 / 翻牌揭晓 + 命运签），
- *                        抽取、进度、记录都走 FateDraw 自己的流程；揭晓后点任意处、关闭按钮或 Esc 收起
+ *                        抽取、进度、记录都走 FateDraw 自己的流程；揭晓后点任意处、关闭按钮或 Esc 收起，
+ *                        8 秒无操作也会自动收起
  *   - type: 'countdown' → 大号倒计时环 + 场景 / 任务名；运行中靠 diandao-stage-tick 更新，
  *                        归零后显示「时间到」，4 秒后自行收起
  * 收起由 stage_hide 通知 Rust 隐藏窗口；主窗口按 Esc 收起时 Rust 会广播 diandao-stage-hide，
@@ -10,13 +11,15 @@
  */
 const STAGE_RING_C = 2 * Math.PI * 45; // 与 stage.css 里 viewBox 100、r=45 的进度环对应
 const STAGE_HINT_WAIT = '按 Esc 取消开奖';
-const STAGE_HINT_DONE = '点击任意处或按 Esc 关闭';
+const STAGE_HINT_DONE = '点击任意处或按 Esc 关闭，8 秒后自动收起';
+const STAGE_RESULT_AUTO_CLOSE_MS = 8000; // 结果揭晓后 8 秒自动收起
 
 const Stage = {
   els: {},
   payload: null,
   hideTimer: 0,
   doneTimer: 0,
+  autoCloseTimer: 0,
   fateMounted: false,
   fateTimer: 0,
 
@@ -72,8 +75,10 @@ const Stage = {
   clearTimers() {
     clearTimeout(this.hideTimer);
     clearTimeout(this.doneTimer);
+    clearTimeout(this.autoCloseTimer);
     clearTimeout(this.fateTimer);
     this.fateTimer = 0;
+    this.autoCloseTimer = 0;
   },
 
   unmountFate() {
@@ -112,7 +117,12 @@ const Stage = {
     e.brandClass.textContent = cls ? cls.name || '' : '';
     e.hint.textContent = STAGE_HINT_WAIT;
 
-    FateDraw.onReveal = () => { e.hint.textContent = STAGE_HINT_DONE; };
+    FateDraw.onReveal = () => {
+      e.hint.textContent = STAGE_HINT_DONE;
+      // 结果揭晓后 8 秒自动收起（期间点任意处 / 关闭按钮 / Esc 会提前收起并清掉这个定时器）
+      clearTimeout(this.autoCloseTimer);
+      this.autoCloseTimer = setTimeout(() => { this.autoCloseTimer = 0; this.close(); }, STAGE_RESULT_AUTO_CLOSE_MS);
+    };
     FateDraw.quickStart = false;
     FateDraw.quickSingle = false;
     FateDraw.mount(e.fate, this.makeFateCtx());

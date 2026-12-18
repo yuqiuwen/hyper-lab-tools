@@ -1,7 +1,9 @@
 /* ============ 贴边悬浮球：透明小窗专用样式 ============
  * 只作用于 orb.html（body.orb-body），与主界面共用 base.css 的设计令牌。
- * 窗口尺寸由 Rust 控制：收起时 36×72（透明留白 + 30×60 半圆把手，留白让悬停/点击更好命中），
- * 展开时 208×208（左「抽 1 人」/ 右「中控台」两片半圆组成的圆形遥控器）；
+ * 窗口尺寸由 Rust 控制：
+ *   - 收起 44×76：贴边的竖向圆角把手（32×56，四角星标志）；
+ *   - 展开 212×76：横向胶囊条，靠屏幕内侧是拖动握把，靠屏幕边缘是橙色「抽 N 人」主按钮；
+ *   - 右键菜单 356×76：在胶囊靠屏幕内侧的方向多出一块两行菜单（进入中控台 / 关闭悬浮球），高度不变。
  * 内容按 100vw×100vh 铺满，透明区域不画任何底色。
  */
 html, body.orb-body {
@@ -15,79 +17,99 @@ body.orb-body {
 }
 .orb-root { position: relative; width: 100vw; height: 100vh; }
 
-/* ---------- 收起态：贴边的半圆把手（窗口 36×72，把手 30×60 居中贴边） ---------- */
+/* ---------- 收起态：贴边的竖向把手（窗口 44×76，把手 32×56 居中贴边） ---------- */
 .orb-handle {
-  position: absolute; top: 6px; width: 30px; height: 60px; padding: 0; border: 0;
+  position: absolute; top: 10px; width: 32px; height: 56px; padding: 0; border: 0;
   display: flex; align-items: center; justify-content: center;
   color: #fff; outline: none; cursor: pointer;
-  background: linear-gradient(135deg, #fe9b60, #f4803e);
-  transition: opacity .1s ease, filter .14s ease;
+  background: linear-gradient(160deg, #ffab76, #f4803e);
+  box-shadow: 0 6px 16px -8px rgba(244, 128, 62, .62), inset 0 1px 0 rgba(255, 255, 255, .35);
+  transition: opacity .12s ease, transform .16s cubic-bezier(.2, .85, .3, 1.08), filter .14s ease;
   -webkit-app-region: no-drag;
 }
-body[data-edge="left"] .orb-handle { left: 0; border-radius: 0 30px 30px 0; }
-body[data-edge="right"] .orb-handle { right: 0; border-radius: 30px 0 0 30px; }
-.orb-handle:hover { filter: brightness(1.07); }
+body[data-edge="left"] .orb-handle { left: 0; border-radius: 0 18px 18px 0; }
+body[data-edge="right"] .orb-handle { right: 0; border-radius: 18px 0 0 18px; }
+.orb-handle:hover { filter: brightness(1.06); }
 .orb-handle:active { filter: brightness(.95); }
 .orb-handle-logo { display: inline-flex; pointer-events: none; }
-.orb-handle-logo svg { width: 15px; height: 15px; display: block; }
+.orb-handle-logo svg { width: 16px; height: 16px; display: block; }
+.orb-root.expanded .orb-handle { opacity: 0; transform: scale(.86); pointer-events: none; }
 
-/* ---------- 展开态：左右两片半圆组成的圆形遥控器 ---------- */
+/* ---------- 展开态：贴边的横向胶囊条（拖动握把 + 抽人主按钮） ---------- */
 .orb-panel {
-  position: absolute; inset: 0; border-radius: 50%;
-  background: var(--surface-solid);
-  box-shadow: inset 0 0 0 1px var(--border-strong), 0 6px 18px -8px rgba(28, 32, 39, .38);
-  opacity: 0; transform: scale(.78); pointer-events: none;
-  transition: opacity .09s ease, transform .15s cubic-bezier(.2, .85, .3, 1.08);
-  cursor: grab;
+  position: absolute; inset: 0; padding: 6px 4px;
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+  opacity: 0; transform: translateY(5px) scale(.97); pointer-events: none;
+  transition: opacity .1s ease, transform .16s cubic-bezier(.2, .85, .3, 1.08);
 }
-body[data-edge="left"] .orb-panel { transform-origin: left center; }
-body[data-edge="right"] .orb-panel { transform-origin: right center; }
-.orb-panel:active { cursor: grabbing; }
+/* 右边缘：菜单在左（屏幕内侧）、胶囊贴右；左边缘：整体镜像 */
+body[data-edge="left"] .orb-panel { flex-direction: row-reverse; }
 .orb-root.expanded .orb-panel { opacity: 1; transform: none; pointer-events: auto; }
-.orb-root.expanded .orb-handle { opacity: 0; pointer-events: none; }
 
-/* 两片半圆按钮：每个按钮铺满 208×208，用 clip-path 裁成 180° 半圆（中间留细缝） */
-.orb-half {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  margin: 0; padding: 0; border: 0; background: transparent;
-  color: #fff; font-family: inherit; cursor: pointer; outline: none;
+.orb-bar {
+  position: relative; flex: none; width: 204px; height: 64px; padding: 3px;
+  display: flex; align-items: stretch; gap: 2px; border-radius: 20px;
+  background: var(--surface-solid);
+  box-shadow: inset 0 0 0 1px var(--border-strong), 0 10px 24px -12px rgba(28, 32, 39, .45);
+}
+.orb-grip {
+  flex: none; width: 26px; border-radius: 16px; display: grid; place-items: center;
+  color: var(--ink-faint); cursor: grab; outline: none;
+  transition: background .12s ease, color .12s ease;
   -webkit-app-region: no-drag;
-  transition: filter .12s ease, opacity .12s ease;
 }
-.orb-half:hover:not(:disabled) { filter: brightness(1.07); }
-.orb-half:active:not(:disabled) { filter: brightness(.93); }
-.orb-half:disabled { opacity: .42; cursor: default; }
-.orb-h-left {
+.orb-grip:hover { background: var(--surface-2); color: var(--ink-soft); }
+.orb-grip:active { cursor: grabbing; }
+.orb-grip svg { width: 10px; height: 16px; display: block; pointer-events: none; }
+.orb-draw {
+  flex: 1; min-width: 0; margin: 0; padding: 0 10px; border: 0; border-radius: 17px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
   background: linear-gradient(160deg, #ffab76, #f4803e);
-  -webkit-clip-path: polygon(104.0px 104.0px, 100.3px 199.9px, 88.1px 198.7px, 76.2px 195.9px, 64.7px 191.6px, 53.9px 185.9px, 43.9px 178.8px, 34.8px 170.6px, 26.9px 161.2px, 20.3px 150.9px, 15.0px 139.9px, 11.1px 128.3px, 8.8px 116.2px, 8.0px 104.0px, 8.8px 91.8px, 11.1px 79.7px, 15.0px 68.1px, 20.3px 57.1px, 26.9px 46.8px, 34.8px 37.4px, 43.9px 29.2px, 53.9px 22.1px, 64.7px 16.4px, 76.2px 12.1px, 88.1px 9.3px, 100.3px 8.1px);
-  clip-path: polygon(104.0px 104.0px, 100.3px 199.9px, 88.1px 198.7px, 76.2px 195.9px, 64.7px 191.6px, 53.9px 185.9px, 43.9px 178.8px, 34.8px 170.6px, 26.9px 161.2px, 20.3px 150.9px, 15.0px 139.9px, 11.1px 128.3px, 8.8px 116.2px, 8.0px 104.0px, 8.8px 91.8px, 11.1px 79.7px, 15.0px 68.1px, 20.3px 57.1px, 26.9px 46.8px, 34.8px 37.4px, 43.9px 29.2px, 53.9px 22.1px, 64.7px 16.4px, 76.2px 12.1px, 88.1px 9.3px, 100.3px 8.1px);
+  color: #fff; font-family: inherit; cursor: pointer; outline: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 6px 14px -8px rgba(244, 128, 62, .7);
+  transition: filter .12s ease, transform .12s ease;
 }
-.orb-h-right {
+.orb-draw:hover:not(:disabled) { filter: brightness(1.06); }
+.orb-draw:active:not(:disabled) { transform: scale(.98); }
+.orb-draw:disabled {
+  background: var(--surface-2); color: var(--ink-faint); cursor: default;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+/* 抽完一轮：主按钮换成浅色「重置本轮」 */
+.orb-draw.reset {
   background: linear-gradient(160deg, var(--surface-2), var(--surface-3));
-  color: var(--ink);
-  -webkit-clip-path: polygon(104.0px 104.0px, 107.7px 8.1px, 119.9px 9.3px, 131.8px 12.1px, 143.3px 16.4px, 154.1px 22.1px, 164.1px 29.2px, 173.2px 37.4px, 181.1px 46.8px, 187.7px 57.1px, 193.0px 68.1px, 196.9px 79.7px, 199.2px 91.8px, 200.0px 104.0px, 199.2px 116.2px, 196.9px 128.3px, 193.0px 139.9px, 187.7px 150.9px, 181.1px 161.2px, 173.2px 170.6px, 164.1px 178.8px, 154.1px 185.9px, 143.3px 191.6px, 131.8px 195.9px, 119.9px 198.7px, 107.7px 199.9px);
-  clip-path: polygon(104.0px 104.0px, 107.7px 8.1px, 119.9px 9.3px, 131.8px 12.1px, 143.3px 16.4px, 154.1px 22.1px, 164.1px 29.2px, 173.2px 37.4px, 181.1px 46.8px, 187.7px 57.1px, 193.0px 68.1px, 196.9px 79.7px, 199.2px 91.8px, 200.0px 104.0px, 199.2px 116.2px, 196.9px 128.3px, 193.0px 139.9px, 187.7px 150.9px, 181.1px 161.2px, 173.2px 170.6px, 164.1px 178.8px, 154.1px 185.9px, 143.3px 191.6px, 131.8px 195.9px, 119.9px 198.7px, 107.7px 199.9px);
+  color: var(--ink); box-shadow: inset 0 0 0 1px var(--border-strong);
 }
-/* 抽完一轮：左侧换成浅色「重置本轮」 */
-.orb-h-left.reset {
-  background: linear-gradient(160deg, var(--surface-2), var(--surface-3));
-  color: var(--ink);
-}
-.orb-face {
-  position: absolute; display: flex; flex-direction: column; align-items: center; gap: 7px;
-  transform: translate(-50%, -50%); pointer-events: none;
-}
-.orb-h-left .orb-face { left: 64px; top: 104px; }
-.orb-h-right .orb-face { left: 144px; top: 104px; }
 .orb-ico { display: inline-flex; }
-.orb-ico svg { width: 28px; height: 28px; display: block; }
-.orb-lbl { font-size: 15px; font-weight: 700; line-height: 1; letter-spacing: .02em; white-space: nowrap; }
+.orb-ico svg { width: 20px; height: 20px; display: block; }
+.orb-lbl { font-size: 17px; font-weight: 750; line-height: 1; letter-spacing: .02em; white-space: nowrap; }
 
-/* 中央短暂提示（出错提醒等），不挡点击 */
+/* ---------- 右键菜单：与胶囊同高，出现在靠屏幕内侧的方向 ---------- */
+.orb-menu {
+  display: none; flex: none; width: 140px; height: 64px; padding: 4px; border-radius: 18px;
+  background: var(--surface-solid);
+  box-shadow: inset 0 0 0 1px var(--border-strong), 0 10px 24px -12px rgba(28, 32, 39, .45);
+  flex-direction: column; justify-content: center; gap: 2px;
+}
+.orb-root.menu-open .orb-menu { display: flex; }
+.orb-menu-item {
+  width: 100%; height: 27px; padding: 0 9px; border: 0; border-radius: 11px; background: transparent;
+  display: flex; align-items: center; gap: 8px;
+  color: var(--ink); font-family: inherit; font-size: 13.5px; font-weight: 650; letter-spacing: .01em;
+  cursor: pointer; outline: none; text-align: left; white-space: nowrap;
+  transition: background .12s ease, color .12s ease;
+}
+.orb-menu-item:hover { background: var(--surface-2); }
+.orb-menu-item.danger { color: #e64763; }
+.orb-menu-item.danger:hover { background: rgba(230, 71, 99, .12); }
+.orb-menu-ico { display: inline-flex; flex: none; }
+.orb-menu-ico svg { width: 14px; height: 14px; display: block; }
+
+/* 中央短暂提示（出错提醒等），不挡点击：居中盖在胶囊条上 */
 .orb-toast {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.9);
-  z-index: 6; pointer-events: none; padding: 7px 13px; border-radius: 999px;
-  background: #1c2027; color: #fff; font-size: 12px; font-weight: 650;
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.92);
+  z-index: 6; pointer-events: none; padding: 6px 12px; border-radius: 999px;
+  background: #1c2027; color: #fff; font-size: 12.5px; font-weight: 650;
   line-height: 1.1; white-space: nowrap; opacity: 0;
   transition: opacity .12s ease, transform .14s ease;
   box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .5);
@@ -97,5 +119,5 @@ body[data-edge="right"] .orb-panel { transform-origin: right center; }
 
 /* 减少动效：不做缩放过渡 */
 @media (prefers-reduced-motion: reduce) {
-  .orb-panel, .orb-half, .orb-handle, .orb-toast { transition-duration: .01ms; }
+  .orb-panel, .orb-handle, .orb-toast, .orb-draw { transition-duration: .01ms; }
 }
