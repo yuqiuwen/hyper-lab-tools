@@ -54,34 +54,73 @@ fn main() {
 }
 
 /* ---------- 命令：供前端通过 window.__TAURI__.core.invoke 调用 ---------- */
-/* 注意：创建窗口必须放在 async 命令里，Windows 上同步命令里建窗会死锁（wry#583） */
+/* 线程模型（两端相反，别改回去）：
+ *   - macOS：AppKit（建窗、setLevel、NSPanel 等）只能在主线程调用。async 命令跑在
+ *     tokio 工作线程上，直接调 AppKit 会触发 "Must only be used from the main thread"
+ *     并让整个应用立刻退出（SIGTRAP）。所以 macOS 一律投递到主线程执行。
+ *   - Windows：同步命令里建窗会死锁（wry#583），命令必须保持 async 在工作线程建窗。 */
 
 #[tauri::command]
 async fn toggle_bar(app: AppHandle) -> Result<(), String> {
-    if let Some(bar) = app.get_webview_window(BAR_LABEL) {
-        if bar.is_visible().unwrap_or(false) {
-            hide_bar_window(&app, &bar).map_err(|e| e.to_string())?;
-        } else {
-            show_bar_window(&app, &bar).map_err(|e| e.to_string())?;
-        }
-        return Ok(());
-    }
-    create_bar(&app).map_err(|e| e.to_string())
+    run_on_main(app, |a| toggle_bar_inner(a))
 }
 
 #[tauri::command]
 async fn show_bar(app: AppHandle) -> Result<(), String> {
-    if let Some(bar) = app.get_webview_window(BAR_LABEL) {
-        show_bar_window(&app, &bar).map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-    create_bar(&app).map_err(|e| e.to_string())
+    run_on_main(app, |a| show_bar_inner(a))
 }
 
 #[tauri::command]
 async fn hide_bar(app: AppHandle) -> Result<(), String> {
+    run_on_main(app, |a| hide_bar_inner(a))
+}
+
+/// macOS：把窗口操作投递到主线程执行，并等待结果返回给前端
+#[cfg(target_os = "macos")]
+fn run_on_main<F>(app: AppHandle, f: F) -> Result<(), String>
+where
+    F: FnOnce(&AppHandle) -> Result<(), String> + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let _ = tx.send(f(&app));
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+/// 其他平台（Windows 等）：就在当前工作线程执行，避免主线程阻塞死锁
+#[cfg(not(target_os = "macos"))]
+fn run_on_main<F>(app: AppHandle, f: F) -> Result<(), String>
+where
+    F: FnOnce(&AppHandle) -> Result<(), String>,
+{
+    f(&app)
+}
+
+fn toggle_bar_inner(app: &AppHandle) -> Result<(), String> {
     if let Some(bar) = app.get_webview_window(BAR_LABEL) {
-        hide_bar_window(&app, &bar).map_err(|e| e.to_string())?;
+        if bar.is_visible().unwrap_or(false) {
+            hide_bar_window(app, &bar).map_err(|e| e.to_string())?;
+        } else {
+            show_bar_window(app, &bar).map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    create_bar(app).map_err(|e| e.to_string())
+}
+
+fn show_bar_inner(app: &AppHandle) -> Result<(), String> {
+    if let Some(bar) = app.get_webview_window(BAR_LABEL) {
+        show_bar_window(app, &bar).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    create_bar(app).map_err(|e| e.to_string())
+}
+
+fn hide_bar_inner(app: &AppHandle) -> Result<(), String> {
+    if let Some(bar) = app.get_webview_window(BAR_LABEL) {
+        hide_bar_window(app, &bar).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -143,7 +182,8 @@ fn configure_bar(win: &WebviewWindow) {
             panel.set_becomes_key_only_if_needed(true);
             panel.set_floating_panel(true);
             panel.set_has_shadow(true);
-            panel.set_released_when_closed(true);
+            // 悬浮条只是隐藏复用，不主动 close；保持 false 避免关闭时与 Rust 侧引用重复释放
+            panel.set_released_when_closed(false);
         }
     }
     #[cfg(windows)]
