@@ -1,9 +1,9 @@
 /* ============ 贴边悬浮球：收起半圆 → 悬停展开圆形遥控器 ============
  * 独立透明小窗加载 orb.html，与主窗口共用 localStorage 里的同一份数据。
- * 展开后只有两个入口：左侧「抽 1 人」（圆盘内先滚动姓名动效，再把结果交给大屏层展示）、
- * 右侧「中控台」（调用 focus_main 回到主窗口并收回半圆）。
- * 点名进度沿用 FateDraw 的存储结构（toolStates['fate-draw'][classId]），
- * 抽人算法、签文、多人 batchId 整批撤回与主窗口完全一致。
+ * 展开后只有两个入口：左侧「抽 1 人」（把抽取交给大屏层播放与主界面「随便点」完全一致的 FateDraw
+ * 解码动效，抽完自动收回半圆）、右侧「中控台」（调用 focus_main 回到主窗口并收回半圆）。
+ * 按钮文案与奖池判断沿用 FateDraw 的存储结构（toolStates['fate-draw'][classId]）；
+ * 真正的抽取、解码动效、翻牌揭晓与点名记录写入都在大屏层的 FateDraw 里完成，保证与 HTML 版同源同效。
  * 窗口尺寸 / 贴边位置由 Rust 的 orb_layout 控制；拖动松手后 Rust 吸附并广播 orb-snapped。
  * 悬停 / 移出除了 DOM 事件外，还用 Rust 的 orb_pointer_inside 轮询真实鼠标位置，
  * 避免某些情况下收不到 mouseleave 导致圆盘一直展开不收回。
@@ -13,7 +13,6 @@ const ORB_HOVER_IN_MS = 60;           // 鼠标移入把手后多久展开
 const ORB_HOVER_OUT_MS = 460;         // 鼠标移出圆盘后多久收回
 const ORB_HOVER_GUARD_MS = 520;       // 刚展开时的保护期：窗口改尺寸可能触发一次假 mouseleave
 const ORB_POINTER_POLL_MS = 120;      // 轮询真实鼠标位置的间隔
-const ORB_ROLL_MS = 1150;             // 抽人滚动动效时长
 
 const Orb = {
   els: {},
@@ -27,7 +26,6 @@ const Orb = {
   recent: [],
   roundId: '',
   settings: { noRepeat: true, showSign: true, count: 1, multiCount: 2 },
-  rolling: false,
   toastTimer: 0,
   hoverIn: 0,
   hoverOut: 0,
@@ -36,8 +34,6 @@ const Orb = {
   _pointerOutsideSince: 0,
   _polling: false,
   _watchTimer: 0,
-  _rollTimer: 0,
-  _rollEnd: 0,
   _syncTimer: 0,
 
   init() {
@@ -48,7 +44,6 @@ const Orb = {
       draw: $('#orb-draw'),
       drawLabel: $('#orb-draw .orb-lbl'),
       home: $('#orb-home'),
-      rollName: $('#orb-roll-name'),
       toast: $('#orb-toast'),
     };
     const prefs = this.readPrefs();
@@ -166,7 +161,6 @@ const Orb = {
 
   tryCollapse() {
     if (!this.expanded) return;
-    if (this.rolling) { this.hoverOut = setTimeout(() => this.tryCollapse(), 200); return; }
     const wait = Math.max(this.hoverGuardUntil, this._dragGuardUntil) - Date.now();
     if (wait > 0) {
       this.hoverOut = setTimeout(() => this.tryCollapse(), wait + 30);
@@ -205,7 +199,7 @@ const Orb = {
     this.renderFate();
   },
 
-  /* ---------- 随便点：读取本班进度 ---------- */
+  /* ---------- 随便点：读取本班进度（只用于按钮文案与是否已抽完的判断） ---------- */
   loadFate() {
     const cls = Store.currentClass();
     this.classId = cls ? cls.id : null;
@@ -236,24 +230,6 @@ const Orb = {
     if (!this.settings.noRepeat) return this.students.slice();
     const set = new Set(this.drawn);
     return this.students.filter(s => !set.has(s.id));
-  },
-
-  persistFate() {
-    if (!this.classId) return;
-    Store.setToolState('fate-draw', this.classId, {
-      classId: this.classId,
-      savedAt: Date.now(),
-      roundId: this.roundId || (this.roundId = uid()),
-      drawnIds: this.drawn,
-      undoStack: this.undoStack.slice(-20),
-      recent: this.recent.slice(0, 100),
-      settings: {
-        noRepeat: this.settings.noRepeat,
-        showSign: this.settings.showSign,
-        count: this.settings.count,
-        multiCount: this.settings.multiCount,
-      },
-    });
   },
 
   renderFate() {
@@ -295,9 +271,8 @@ const Orb = {
     this.toastTimer = setTimeout(() => t.classList.remove('on'), ms);
   },
 
-  /* ---------- 抽人：圆盘内滚动动效 → 真正抽取 → 大屏展示 ---------- */
+  /* ---------- 抽人：交给大屏层的 FateDraw 舞台播放完整解码动效 ---------- */
   startDraw() {
-    if (this.rolling) return;
     Store.load();
     this.applyTheme();
     this.loadFate();
@@ -310,100 +285,28 @@ const Orb = {
       this.toastCenter('已重置本轮');
       return;
     }
-    const names = this.pool().map(s => FateDraw.displayInfo(s).main);
-    if (!names.length) return;
-
-    this.rolling = true;
-    this.els.root.classList.add('rolling');
-    let idx = secureRandomInt(names.length);
-    const rollName = this.els.rollName;
-    const step = () => {
-      rollName.textContent = names[idx % names.length];
-      idx += 1 + secureRandomInt(Math.max(1, names.length - 1));
-    };
-    step();
-    clearInterval(this._rollTimer);
-    clearTimeout(this._rollEnd);
-    this._rollTimer = setInterval(step, 70);
-    const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    const dur = reduce ? 480 : ORB_ROLL_MS;
-    this._rollEnd = setTimeout(() => {
-      clearInterval(this._rollTimer);
-      this.rolling = false;
-      this.els.root.classList.remove('rolling');
-      this.performDraw();
-      // 结果已经在大屏上展示，圆盘收回半圆
-      this._rollEnd = setTimeout(() => { if (this.expanded) this.collapse(); }, 180);
-    }, dur);
+    // 大屏层收到后会挂载主界面同一套 FateDraw：解码动效 → 翻牌揭晓 → 写入点名记录
+    DesktopBridge.stageShow({ type: 'draw', animate: true, classId: this.classId, ts: Date.now() });
+    if (this.expanded) this.collapse();
   },
 
-  performDraw() {
-    Store.load();
-    this.loadFate();
-    const cls = Store.currentClass();
-    if (!this.classId || !cls) { this.renderFate(); return; }
-    const pool = this.pool();
-    const count = Math.min(this.settings.count, pool.length);
-    if (!count) { this.renderFate(); return; }
-    // 与主窗口 pickTargets 相同的洗牌式安全随机
-    const arr = pool.slice();
-    const picks = [];
-    for (let i = 0; i < count; i++) {
-      const j = i + secureRandomInt(arr.length - i);
-      [arr[i], arr[j]] = [arr[j], arr[i]];
-      picks.push(arr[i]);
-    }
-    const signsOn = this.settings.showSign && Store.settings().signsEnabled !== false;
-    const now = Date.now();
-    const batchId = picks.length > 1 ? uid() : null;
-    const names = [];
-    let firstSign = null;
-    picks.forEach((s, i) => {
-      const info = FateDraw.displayInfo(s);
-      const roll = FateDraw.rollSign();
-      const rec = {
-        id: uid(), time: now + i, studentId: s.id,
-        nameSnapshot: info.sub ? `${info.main}（${info.sub}）` : info.main,
-        noSnapshot: info.no || undefined,
-        rarity: signsOn ? roll.rarity : '', sign: signsOn ? roll.sign : '',
-        result: 'drawn', mode: 'auto',
-      };
-      if (batchId) rec.batchId = batchId;
-      this.drawn.push(s.id);
-      this.undoStack.push(rec);
-      if (this.undoStack.length > 20) this.undoStack.shift();
-      this.recent.unshift(rec);
-      if (this.recent.length > 100) this.recent.pop();
-      names.push(info.main);
-      if (i === 0 && signsOn && roll.sign) firstSign = roll;
-    });
-    const single = picks.length === 1;
-    this.persistFate();
-    this.renderFate();
-
-    // 大屏展示：抽中姓名 + 签文
-    const remain = this.pool().length;
-    const total = this.students.length;
-    DesktopBridge.stageShow({
-      type: 'draw',
-      names,
-      sign: single && firstSign ? firstSign.sign : '',
-      rarity: single && firstSign ? firstSign.rarity : '',
-      multi: !single,
-      remaining: remain,
-      total,
-      noRepeat: !!this.settings.noRepeat,
-      classLabel: cls.name || '',
-      ts: Date.now(),
-    });
-  },
-
+  /* 本轮全员已抽完：清空本轮进度（保留名单、设置与历史记录），并收起可能还开着的大屏 */
   resetRound() {
     Store.load();
+    const cls = Store.currentClass();
+    if (!cls) return;
+    const saved = Store.getToolState('fate-draw', cls.id);
+    const prev = saved && saved.classId === cls.id ? saved : {};
+    Store.setToolState('fate-draw', cls.id, {
+      classId: cls.id,
+      savedAt: Date.now(),
+      roundId: uid(),
+      drawnIds: [],
+      undoStack: [],
+      recent: (prev.recent || []).slice(0, 100),
+      settings: Object.assign({ noRepeat: true, showSign: true, count: 1, multiCount: 2 }, prev.settings || this.settings),
+    });
     this.loadFate();
-    this.drawn = []; this.undoStack = [];
-    this.roundId = uid();
-    this.persistFate();
     this.renderFate();
     DesktopBridge.stageHide();
   },
@@ -418,10 +321,7 @@ const Orb = {
   onPeerSync(info) {
     if (!info || info.from === 'orb') return;
     clearTimeout(this._syncTimer);
-    this._syncTimer = setTimeout(() => {
-      if (this.rolling) return;
-      this.refreshFromStore();
-    }, 50);
+    this._syncTimer = setTimeout(() => this.refreshFromStore(), 50);
   },
 
   bind() {

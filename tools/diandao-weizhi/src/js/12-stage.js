@@ -1,111 +1,165 @@
-/* ============ 大屏展示层：浮在 PPT 全屏之上的结果 / 倒计时 ============
- * 独立透明点击穿透窗口加载 stage.html。内容由悬浮球通过 stage_show（存档 + 事件）下发：
- *   - type: 'draw'      → 抽中姓名（单人超大 / 多人并排）+ 签文 + 本轮剩余，5 秒后自动收起
+/* ============ 大屏展示层：浮在 PPT 全屏之上的抽人动效 / 倒计时 ============
+ * 独立透明覆盖窗加载 stage.html，内容由悬浮球通过 stage_show（存档 + 事件）下发：
+ *   - type: 'draw'      → 直接挂载主界面「随便点」的 FateDraw 解码舞台，播放与 HTML 版完全一致的
+ *                        动效（光点聚合姓名笔画 / 字符噪声 / 游离字 / 翻牌揭晓 + 命运签），
+ *                        抽取、进度、记录都走 FateDraw 自己的流程；揭晓后点任意处、关闭按钮或 Esc 收起
  *   - type: 'countdown' → 大号倒计时环 + 场景 / 任务名；运行中靠 diandao-stage-tick 更新，
  *                        归零后显示「时间到」，4 秒后自行收起
- * 本页面不写任何本地数据，也不接收鼠标事件。
+ * 收起由 stage_hide 通知 Rust 隐藏窗口；主窗口按 Esc 收起时 Rust 会广播 diandao-stage-hide，
+ * 本页面收到后停止动效并清理舞台，避免隐藏中的窗口继续跑动画。
  */
 const STAGE_RING_C = 2 * Math.PI * 45; // 与 stage.css 里 viewBox 100、r=45 的进度环对应
-const STAGE_RARITY_LABEL = { common: '普通签', rare: '稀有签', legend: '传说签' };
+const STAGE_HINT_WAIT = '按 Esc 取消开奖';
+const STAGE_HINT_DONE = '点击任意处或按 Esc 关闭';
 
 const Stage = {
   els: {},
   payload: null,
   hideTimer: 0,
   doneTimer: 0,
+  fateMounted: false,
+  fateTimer: 0,
 
   init() {
     this.els = {
       root: $('#stage'),
       brandClass: $('#st-class'),
-      eyebrow: $('#st-eyebrow'),
-      names: $('#st-names'),
-      sign: $('#st-sign'),
-      meta: $('#st-meta'),
+      fate: $('#st-fate'),
+      hint: $('#st-hint'),
       time: $('#st-time'),
       tlabel: $('#st-tlabel'),
       ringBar: $('#st-ring-bar'),
       closeBtn: $('#st-close'),
     };
-    // 大屏层固定用深色玻璃底（stage.css），不跟随应用主题
+    // 倒计时固定用深色玻璃底；抽人动效开始时会切到应用主题（与主界面点名页一致）
     document.documentElement.dataset.theme = 'dark';
     document.documentElement.dataset.motion = 'full';
     DesktopBridge.onEvent('diandao-stage', (p) => this.show(p));
     DesktopBridge.onEvent('diandao-stage-tick', (p) => this.tick(p));
+    // 主窗口按 Esc / 悬浮球重置本轮时由 Rust 广播：只清理本页，不再回调 stage_hide
+    DesktopBridge.onEvent('diandao-stage-hide', () => this.close(true));
     DesktopBridge.stageReady().then((p) => { if (p) this.show(p); }).catch(() => { /* 非桌面环境 */ });
-    // 抽人结果可关闭：点关闭按钮、点任意处、或按 Esc
+    // 抽人结果可关闭：点关闭按钮、点任意处（揭晓后）、或按 Esc
     this.els.closeBtn.addEventListener('click', (e) => { e.stopPropagation(); this.close(); });
     this.els.root.addEventListener('click', () => {
-      if (this.els.root.classList.contains('draw-mode') && this.els.root.classList.contains('on')) this.close();
+      const root = this.els.root;
+      if (!root.classList.contains('on')) return;
+      if (root.classList.contains('fate-mode')) {
+        // 解码动效进行中不响应点击，避免误触打断；揭晓后点任意处关闭
+        if (window.FateDraw && FateDraw.state === 'revealed') this.close();
+        return;
+      }
+      if (root.classList.contains('timer-mode')) return;
+      this.close();
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.els.root.classList.contains('on')) this.close();
     });
   },
 
-  /* 立即收起并通知 Rust 隐藏大屏层 */
-  close() {
+  /* 立即收起并通知 Rust 隐藏大屏层；fromRust=true 表示是 Rust 广播的收起，只做本地清理 */
+  close(fromRust = false) {
     this.clearTimers();
+    this.unmountFate();
     const root = this.els.root;
-    root.classList.remove('on', 'draw-mode', 'timer-mode', 'urgent', 'done');
+    root.classList.remove('on', 'draw-mode', 'fate-mode', 'timer-mode', 'urgent', 'done');
+    document.documentElement.dataset.theme = 'dark';
+    document.documentElement.dataset.motion = 'full';
     this.payload = null;
-    DesktopBridge.stageHide();
+    if (fromRust !== true) DesktopBridge.stageHide();
   },
 
   clearTimers() {
     clearTimeout(this.hideTimer);
     clearTimeout(this.doneTimer);
+    clearTimeout(this.fateTimer);
+    this.fateTimer = 0;
+  },
+
+  unmountFate() {
+    clearTimeout(this.fateTimer);
+    this.fateTimer = 0;
+    if (window.FateDraw) {
+      FateDraw.onReveal = null;
+      if (this.fateMounted) {
+        try { FateDraw.unmount(); } catch (e) { console.warn(e); }
+      }
+    }
+    this.fateMounted = false;
   },
 
   show(p) {
     if (!p || !p.type) return;
     this.payload = p;
     this.clearTimers();
-    if (p.type === 'draw') this.showDraw(p);
+    if (p.type === 'draw') this.startDraw(p);
     else if (p.type === 'countdown') this.showCountdown(p);
   },
 
-  /* ---------- 抽人结果 ---------- */
-  showDraw(p) {
+  /* ---------- 抽人：挂载 FateDraw，自动开抽，完整播放主界面同一套解码动效 ---------- */
+  startDraw() {
     const e = this.els;
     const root = e.root;
+    // 每次抽人都重新挂载：从「盲盒待拆」开始，按当前班级进度与设置（单人 / 多人）重新走一遍 FateDraw
+    this.unmountFate();
     root.classList.remove('timer-mode', 'urgent', 'done');
-    root.classList.add('draw-mode', 'on');
-    e.brandClass.textContent = p.classLabel || '';
-    e.eyebrow.textContent = p.multi ? '天选之子们已就位' : '本轮天选之子';
+    root.classList.add('draw-mode', 'fate-mode', 'on');
+    Store.load();
+    const s = Store.settings();
+    document.documentElement.dataset.theme = s.theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.motion = s.motion || 'full';
+    const cls = Store.currentClass();
+    e.brandClass.textContent = cls ? cls.name || '' : '';
+    e.hint.textContent = STAGE_HINT_WAIT;
 
-    e.names.innerHTML = '';
-    const names = Array.isArray(p.names) ? p.names : [];
-    names.forEach((name) => {
-      const span = document.createElement('span');
-      span.className = 'st-name ' + (p.multi ? 'multi' : 'big');
-      span.textContent = name;
-      e.names.appendChild(span);
-    });
+    FateDraw.onReveal = () => { e.hint.textContent = STAGE_HINT_DONE; };
+    FateDraw.quickStart = false;
+    FateDraw.quickSingle = false;
+    FateDraw.mount(e.fate, this.makeFateCtx());
+    this.fateMounted = true;
 
-    if (p.sign) {
-      const label = STAGE_RARITY_LABEL[p.rarity] || '签';
-      e.sign.dataset.rarity = p.rarity || 'common';
-      e.sign.textContent = `${label} · ${p.sign}`;
-    } else {
-      e.sign.removeAttribute('data-rarity');
-      e.sign.textContent = '';
-    }
+    // 与主界面进入随便点后点「开抽」完全同一条路径：autoDraw → 解码动效 → 翻牌揭晓并写入点名记录
+    const delay = FateDraw.motion === 'off' ? 60 : 360;
+    this.fateTimer = setTimeout(() => {
+      this.fateTimer = 0;
+      if (!this.fateMounted || FateDraw.state !== 'idle') return;
+      if (!FateDraw.poolAvailable().length) { this.close(); return; }
+      FateDraw.autoDraw();
+      // 奖池为空等没抽成的情况：FateDraw 会保持 idle 并 toast，大屏层直接收起
+      if (FateDraw.state === 'idle') this.close();
+    }, delay);
+  },
 
-    if (p.noRepeat === false) {
-      e.meta.textContent = p.multi ? `本次抽中 ${names.length} 人` : '';
-    } else {
-      e.meta.textContent = `本轮剩余 ${p.remaining} / ${p.total} 人`;
-    }
-
-    this.hideTimer = setTimeout(() => this.close(), 5200);
+  /* 与主界面 App.makeToolContext('fate-draw') 同形的上下文；大屏层只读数据、不记使用次数 */
+  makeFateCtx() {
+    return {
+      toolId: 'fate-draw',
+      currentClass: () => Store.currentClass(),
+      students: (classId) => Store.presentStudents(classId),
+      settings: Store.settings(),
+      random: secureRandom,
+      storage: {
+        get: () => Store.getToolState('fate-draw', Store.state.currentClassId),
+        set: (v) => Store.setToolState('fate-draw', Store.state.currentClassId, v),
+      },
+      toast: () => {},
+      navigate: () => {},
+      allStudents: (classId) => Store.studentsOf(classId, true),
+      getStudent: (id) => Store.getStudent(id),
+      getSetting: (k) => Store.settings()[k],
+      setSetting: (k, v) => Store.setSetting(k, v),
+      noteUse: () => {},
+    };
   },
 
   /* ---------- 大号倒计时 ---------- */
   showCountdown(p) {
     const e = this.els;
     const root = e.root;
-    root.classList.remove('draw-mode', 'done');
+    this.unmountFate();
+    document.documentElement.dataset.theme = 'dark';
+    document.documentElement.dataset.motion = 'full';
+    root.classList.remove('draw-mode', 'fate-mode', 'done');
     root.classList.add('timer-mode', 'on');
     e.brandClass.textContent = p.classLabel || '';
     e.tlabel.textContent = p.taskLabel || p.sceneLabel || '课堂计时';

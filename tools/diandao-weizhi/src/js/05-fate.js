@@ -54,6 +54,7 @@ const FateDraw = {
   timers: [],
   motion: 'full',
   fastReveal: false, // 跳过解码：多人卡牌直接全部落位，不再逐个翻牌
+  onReveal: null,    // 揭晓完成回调（桌面版大屏层用来切换提示文案）
   _onMotion: null,
 
   // 解码运行时
@@ -1009,6 +1010,8 @@ const FateDraw = {
     this.noiseEl.classList.remove('on');
     this.stageEl.classList.add('has-result');
     this.state = 'revealed';
+    // 桌面版大屏层复用本舞台时用它切换提示文案；主界面不设置，保持 undefined
+    if (typeof this.onReveal === 'function') { try { this.onReveal(); } catch (e) { console.warn(e); } }
 
     const targets = (this.targets && this.targets.length) ? this.targets : [this.target];
     const multi = targets.length > 1;

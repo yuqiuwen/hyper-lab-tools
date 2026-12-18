@@ -83,31 +83,6 @@ body[data-edge="right"] .orb-panel { transform-origin: right center; }
 .orb-ico svg { width: 28px; height: 28px; display: block; }
 .orb-lbl { font-size: 15px; font-weight: 700; line-height: 1; letter-spacing: .02em; white-space: nowrap; }
 
-/* ---------- 抽人动效：圆盘内滚动的姓名 + 旋转光圈 ---------- */
-.orb-rolling {
-  position: absolute; inset: 0; border-radius: 50%; z-index: 5;
-  display: none; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
-  background: var(--surface-solid); pointer-events: none;
-}
-.orb-root.rolling .orb-rolling { display: flex; }
-.orb-root.rolling .orb-half, .orb-root.rolling .orb-toast { opacity: 0; pointer-events: none; }
-.orb-spin {
-  position: absolute; inset: 7px; border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(254, 155, 96, 0) 0deg, rgba(254, 155, 96, .16) 150deg, #fe9b60 312deg, #f4803e 360deg);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
-  animation: orbSpin .72s linear infinite;
-}
-.orb-roll-name {
-  position: relative; font-size: 23px; font-weight: 750; color: var(--ink);
-  letter-spacing: .02em; line-height: 1.15; max-width: 150px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  animation: orbRollPulse .26s ease-in-out infinite alternate;
-}
-.orb-roll-tip { position: relative; font-size: 11.5px; font-weight: 600; color: var(--ink-faint); letter-spacing: .1em; }
-@keyframes orbSpin { to { transform: rotate(360deg); } }
-@keyframes orbRollPulse { from { transform: scale(.95); opacity: .68; } to { transform: scale(1.04); opacity: 1; } }
-
 /* 中央短暂提示（出错提醒等），不挡点击 */
 .orb-toast {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.9);
@@ -120,9 +95,7 @@ body[data-edge="right"] .orb-panel { transform-origin: right center; }
 .orb-toast.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 .orb-toast.warn { background: #e64763; }
 
-/* 减少动效：不做缩放过渡，滚动光圈慢一点 */
+/* 减少动效：不做缩放过渡 */
 @media (prefers-reduced-motion: reduce) {
   .orb-panel, .orb-half, .orb-handle, .orb-toast { transition-duration: .01ms; }
-  .orb-spin { animation-duration: 1.6s; }
-  .orb-roll-name { animation: none; }
 }

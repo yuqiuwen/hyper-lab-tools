@@ -19,13 +19,13 @@ tools/diandao-weizhi/
 ├── src/
 │   ├── index.template.html    主界面模板（含桌面版专属的顶栏「悬浮球」按钮）
 │   ├── orb.template.html      贴边悬浮球窗口模板（body.orb-body：半圆把手 + 圆形遥控器）
-│   ├── stage.template.html    大屏展示层模板（body.stage-body：抽人结果 / 大号倒计时）
+│   ├── stage.template.html    大屏展示层模板（body.stage-body：#st-fate 挂载 FateDraw 解码舞台 + 大号倒计时）
 │   ├── css/                   base / shell / console / roster / fate / group / orb / stage
 │   └── js/
 │       ├── 00-util.js … 09-console.js   应用逻辑（点名、计时、分组、名单、主控台）
 │       ├── 10-bridge.js       DesktopBridge：Tauri 命令调用 + 跨窗口同步
-│       ├── 11-orb.js          Orb：悬浮球的展开收起、抽人动效 / 中控台入口
-│       └── 12-stage.js        Stage：大屏层的抽人结果与倒计时渲染
+│       ├── 11-orb.js          Orb：悬浮球的展开收起、抽人入口（把抽取交给大屏层）/ 中控台入口
+│       └── 12-stage.js        Stage：大屏层挂载 FateDraw 播放抽人动效、倒计时渲染、关闭与清理
 ├── scripts/make-icons.py      重新生成应用图标（rsvg-convert + Pillow + iconutil）
 └── src-tauri/
     ├── Cargo.toml             依赖 tauri 2（macos-private-api）；macOS 额外依赖 tauri-nspanel（已锁定 rev）
@@ -39,10 +39,10 @@ tools/diandao-weizhi/
 ## 贴边悬浮球是怎么工作的
 
 - **三个窗口、一份数据**：主窗口 `main`、悬浮球 `orb`（36×72 收起半圆 / 208×208 展开圆盘）、大屏层 `stage`
-  （全屏透明；抽人结果可点击关闭，倒计时点击穿透）同源，共用 `localStorage['lingxi-classroom.v2']`。
-  悬浮球写的是与主窗口完全相同的存储结构：
+  （全屏；抽人动效与结果可点击关闭，倒计时点击穿透）同源，共用 `localStorage['lingxi-classroom.v2']`。
+  悬浮球与大屏层读写的是与主窗口完全相同的存储结构：
   - 点名：`toolStates['fate-draw'][classId]`（`drawnIds / undoStack / recent / settings`），
-    抽人算法、签文规则、多人 `batchId` 整批撤回、2 小时自动过期都与主窗口一致；
+    抽取、签文规则、多人 `batchId` 整批撤回、2 小时自动过期全部由 `FateDraw` 自己完成；
   - 悬浮球位置偏好：`localStorage['diandao.orb.v1']`（`{ edge, centerY }`）。
 - **展开与收起**：收起窗口 36×72（透明留白 + 30×60 半圆把手，留白让悬停/点击更好命中）；展开 208×208，
   只有左右两片 180° 半圆（用 `clip-path` 裁切）：左侧「抽 1 人」（橙）、右侧「中控台」（灰）。
@@ -52,20 +52,28 @@ tools/diandao-weizhi/
 - **鼠标位置轮询兜底**：`orb.html` 每 120ms 调 `orb_pointer_inside`（Rust 在主线程读 `app.cursor_position()`
   与悬浮球窗口矩形比较），鼠标不在窗口内超过 460ms 就收起、在窗口内就展开——即使系统没派发
   `mouseleave`，圆盘也不会一直挂着不收。
-- **抽人动效**：点「抽 1 人」先在圆盘里播放约 1.15 秒的滚动姓名 + 旋转光圈动效（`.orb-root.rolling`），
-  动效结束才真正抽取、写入存储并通过 `stage_show({ type: 'draw', … })` 交给大屏层展示，随后圆盘收回半圆。
-  本轮抽完时左侧变成「重置本轮」，再点清空奖池并收起大屏；多人模式按设置人数一次抽出。
+- **抽人动效（与 HTML 版同一套）**：点「抽 1 人」后悬浮球只做校验并调 `stage_show({ type: 'draw', animate: true, classId })`，
+  随即收回半圆；大屏层收到后把主界面「随便点」的 `FateDraw` 原样挂载进 `#st-fate`（`Stage.startDraw()` 构造与
+  `App.makeToolContext('fate-draw')` 同形的上下文，调用 `FateDraw.mount()` 后自动 `autoDraw()`），所以播放的就是
+  HTML 版同一套动效：Anime.js 驱动解码进度、Canvas 光点聚合成姓名笔画、字符噪声、游离单字、HUD「盲盒开奖中… /
+  马上开奖… / 天选之子已就位」、翻牌揭晓姓名卡与命运签（多人则每位一张小卡逐个翻牌），抽取与点名记录写入也走
+  `FateDraw` 自己的 `commitDraw()` / `persist()`。因此 `web/stage.html` 也内联了 `fate.css` 与 `anime.min.js`；
+  大屏里隐藏主界面的顶栏操作、底部胶囊、结果按钮与结束浮层，底色沿用点名页的冷雾蓝 / 深碳蓝（跟随应用主题）。
+  揭晓后点任意处、右上角「关闭」或 Esc 收起；解码中点任意处不打断，按 Esc 取消本次开奖（不写入记录）。
+  本轮抽完时左侧变成「重置本轮」，再点清空本轮进度并收起大屏；多人模式沿用已保存的人数设置。
 - **中控台**：点右侧半圆调用 `focus_main` 显示并聚焦主窗口，然后收回半圆。
 - **拖动吸附**：按住圆盘外圈 / 中间细缝（`data-tauri-drag-region`）拖动，`WindowEvent::Moved` 防抖 260ms 后由 Rust
   按所在显示器判断左 / 右边缘并 `set_position`，再广播 `orb-snapped` 让页面记住新位置。
 - **大屏展示**：`stage_show(payload)` 把内容存档到 Rust 的 `StageState` 并广播 `diandao-stage`；
-  `stage.html` 首次加载用 `stage_ready` 拉取待显示内容。`draw` 用高不透明深色幕布显示姓名（单人超大 / 多人并排）
-  + 签文 + 本轮剩余，右上角有「关闭」按钮，点任意处或按 Esc 也能关闭，5 秒后自动收起；
-  `countdown`（主窗口/后续扩展用）由 `diandao-stage-tick` 更新，保持点击穿透，归零显示「时间到」4 秒后收起。
-  抽人结果展示时 Rust 把大屏层 `set_ignore_cursor_events(false)` 以接收点击，倒计时再切回 `true` 穿透。
+  `stage.html` 首次加载用 `stage_ready` 拉取待显示内容。`draw` 挂载 `FateDraw` 播放完整动效并等待关闭（不自动收起），
+  `FateDraw.reveal()` 结束时通过 `onReveal` 回调把底部提示从「按 Esc 取消开奖」换成「点击任意处或按 Esc 关闭」；
+  `countdown`（预留）由 `diandao-stage-tick` 更新，保持点击穿透，归零显示「时间到」4 秒后收起。
+  抽人时 Rust 把大屏层 `set_ignore_cursor_events(false)` 以接收点击，倒计时再切回 `true` 穿透。
+  `stage_hide` 除隐藏窗口外还会广播 `diandao-stage-hide`，大屏层收到后停止动效并卸载 `FateDraw`
+  （主窗口按 Esc 收起、悬浮球重置本轮都会走到这里，避免隐藏中的窗口继续跑动画）。
 - **跨窗口同步**：`Store.save()` 后由 `DesktopBridge.emitSync()` 通过 Tauri 事件 `diandao-sync`
-  通知其他窗口；对方 `Store.load()` 后刷新界面（主窗口在点名页 / 计时页 / 分组页时分别调用
-  `FateDraw.syncFromStorage()` / `Countdown.syncFromStorage()` / `GroupTool.syncFromStorage()`）。
+  通知其他窗口（`from` 区分 `orb` / `stage` / `main`）；对方 `Store.load()` 后刷新界面（主窗口在点名页 /
+  计时页 / 分组页时分别调用 `FateDraw.syncFromStorage()` / `Countdown.syncFromStorage()` / `GroupTool.syncFromStorage()`）。
   浏览器多标签页则用 `storage` 事件兜底。
 - **主窗口入口**：顶栏的悬浮球图标（仅桌面版显示，`body.is-desktop`），点击调用 `toggle_orb` 命令；
   主窗口按 Esc 在本地没有可关闭的层时会调 `stage_hide` 收起大屏结果。

@@ -5,8 +5,9 @@
 //   - orb  ：贴边悬浮球（web/orb.html）。透明无边框置顶小窗：收起时是贴在屏幕左/右边缘的
 //            半圆把手（28×56），悬停或点击展开成圆形遥控器（208×208）；拖动松手后自动吸附到
 //            最近的左/右屏幕边缘。
-//   - stage：大屏展示层（web/stage.html）。覆盖整块屏幕的透明、点击穿透窗口，浮在 PPT 全屏
-//            之上显示抽中结果 / 大号倒计时。
+//   - stage：大屏展示层（web/stage.html）。覆盖整块屏幕的透明窗口，浮在 PPT 全屏之上：
+//            抽人时直接挂载主界面「随便点」的 FateDraw 解码舞台播放同一套动效（可点击关闭），
+//            倒计时保持点击穿透。
 //
 // 线程模型（两端相反，别改回去）：
 //   - macOS：AppKit（建窗、setLevel、NSPanel 等）只能在主线程调用。async 命令跑在 tokio
@@ -165,6 +166,8 @@ async fn stage_hide(app: AppHandle) -> Result<(), String> {
     run_on_main(app, |a| {
         // 收起后清空待显示内容：stage 页面之后重新创建时不会把旧结果再弹出来
         *a.state::<StageState>().0.lock().unwrap() = None;
+        // 广播给 stage 页面：主窗口按 Esc / 悬浮球重置本轮也会走到这里，让它停止动效并清理舞台
+        let _ = a.emit("diandao-stage-hide", ());
         hide_stage(a)
     })
 }
@@ -555,7 +558,8 @@ fn show_stage(app: &AppHandle, stage_state: Option<serde_json::Value>) -> Result
     #[cfg(windows)]
     {
         apply_windows_overlay(&win);
-        let _ = win.set_ignore_cursor_events(true);
+        // 与 macOS 保持一致：抽人层可点击关闭，倒计时保持穿透
+        let _ = win.set_ignore_cursor_events(!interactive);
     }
     Ok(())
 }

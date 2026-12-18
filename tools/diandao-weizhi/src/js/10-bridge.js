@@ -70,7 +70,7 @@ const DesktopBridge = {
     this._emitTimer = setTimeout(() => {
       this.emitEvent('diandao-sync', {
         reason: this._pendingReason,
-        from: window.__DIANDAO_ORB__ ? 'orb' : 'main',
+        from: window.__DIANDAO_ORB__ ? 'orb' : window.__DIANDAO_STAGE__ ? 'stage' : 'main',
       });
     }, 40);
   },

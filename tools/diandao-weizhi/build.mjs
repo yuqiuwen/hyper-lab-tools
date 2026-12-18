@@ -4,7 +4,7 @@
 //   - 点到为止.html      单文件离线版（浏览器直接打开）
 //   - web/index.html     桌面壳主窗口页面（与单文件版内容一致）
 //   - web/orb.html       桌面壳贴边悬浮球窗口页面（透明小窗）
-//   - web/stage.html     桌面壳大屏展示层页面（透明点击穿透覆盖层）
+//   - web/stage.html     桌面壳大屏展示层页面（透明覆盖窗：复用 FateDraw 解码舞台 + 倒计时）
 import { readFileSync, writeFileSync, statSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -22,7 +22,8 @@ const APP_VERSION = '1.0.0';
 
 const cssFiles = ['base.css', 'shell.css', 'console.css', 'roster.css', 'fate.css', 'group.css'];
 const orbCssFiles = ['base.css', 'orb.css'];
-const stageCssFiles = ['base.css', 'stage.css'];
+// 大屏层抽人直接复用主界面点名页的 FateDraw 解码舞台，所以要带上 fate.css 与 anime.js
+const stageCssFiles = ['base.css', 'fate.css', 'stage.css'];
 const jsFiles = [
   '00-util.js',
   '01-store.js',
@@ -78,7 +79,7 @@ const stageHtml = readFileSync(path.join(src, 'stage.template.html'), 'utf8');
 
 const mainOut = fillTemplate(mainHtml, readCss(cssFiles), vendor);
 const orbOut = fillTemplate(orbHtml, readCss(orbCssFiles), '');
-const stageOut = fillTemplate(stageHtml, readCss(stageCssFiles), '');
+const stageOut = fillTemplate(stageHtml, readCss(stageCssFiles), vendor);
 
 mkdirSync(webDir, { recursive: true });
 const outputs = [

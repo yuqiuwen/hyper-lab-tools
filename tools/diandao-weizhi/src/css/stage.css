@@ -1,7 +1,8 @@
 /* ============ 大屏展示层：透明点击穿透覆盖窗专用样式 ============
- * 只作用于 stage.html（body.stage-body）。窗口覆盖整块屏幕、鼠标穿透，
- * 只负责把抽中结果 / 大号倒计时浮在 PPT 之上展示。
- * 刻意固定为深色玻璃底 + 浅色大字：无论应用主题和 PPT 背景深浅都能看清。
+ * 只作用于 stage.html（body.stage-body）。窗口覆盖整块屏幕、鼠标穿透。
+ *   - 抽人：直接挂载主界面「随便点」的 FateDraw 解码舞台，动效与 HTML 版完全一致；
+ *     底色也沿用点名页的冷雾蓝 / 深碳蓝，保证姓名、光点与签牌的色彩关系一致。
+ *   - 倒计时：固定深色玻璃底 + 浅色大字，无论应用主题和 PPT 背景深浅都能看清。
  */
 html, body.stage-body {
   margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
@@ -21,57 +22,53 @@ body.stage-body {
 .st-root.on { display: flex; animation: stFade .22s ease both; }
 @keyframes stFade { from { opacity: 0; } to { opacity: 1; } }
 
+/* 抽人动效：沿用主界面点名页的底色（冷雾蓝底 + 点阵 / 深碳蓝底），让解码舞台与 HTML 版观感一致 */
+.st-root.fate-mode {
+  background-color: #edf1f5;
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(255, 205, 178, .16) 0%, transparent 54%),
+    radial-gradient(#d6dfe8 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+}
+[data-theme="dark"] .st-root.fate-mode {
+  background-color: #141821;
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(96, 169, 226, .10) 0%, transparent 54%),
+    radial-gradient(rgba(255, 255, 255, .06) 1px, transparent 1px);
+}
+
 /* 顶部品牌行 */
 .st-brand {
-  position: absolute; top: 4.5vh; left: 0; right: 0;
+  position: absolute; top: 4.5vh; left: 0; right: 0; z-index: 9;
   display: flex; align-items: center; justify-content: center; gap: 12px;
   font-size: clamp(13px, 1.15vw, 18px); letter-spacing: .06em; color: rgba(255, 255, 255, .72);
+  pointer-events: none;
 }
 .st-brand-name { font-weight: 750; color: #fe9b60; letter-spacing: .1em; }
 .st-brand-sep { width: 4px; height: 4px; border-radius: 50%; background: rgba(255, 255, 255, .42); }
 .st-class { max-width: 54vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-root.fate-mode .st-brand { color: var(--ink-soft); }
+.st-root.fate-mode .st-brand-sep { background: var(--border-strong); }
 
 .st-view {
   display: none; flex-direction: column; align-items: center; text-align: center;
   padding: 0 6vw; max-width: 94vw;
 }
-.st-root.draw-mode .st-draw { display: flex; }
 .st-root.timer-mode .st-timer { display: flex; }
 
-/* ---------- 抽人结果 ---------- */
-.st-eyebrow {
-  font-size: clamp(15px, 1.6vw, 26px); font-weight: 600;
-  letter-spacing: .32em; text-indent: .32em;
-  color: #ffd3b8; margin-bottom: clamp(10px, 1.8vh, 26px);
+/* ---------- 抽人动效：直接复用主界面「随便点」的 FateDraw 解码舞台 ---------- */
+.st-fate { display: none; }
+.st-root.fate-mode .st-fate { display: block; }
+body.stage-body .fate-stage {
+  inset: 0; padding: 88px clamp(20px, 4vw, 64px) 44px;
 }
-.st-names {
-  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center;
-  gap: 0 .1em; max-width: 92vw;
-}
-.st-name {
-  font-weight: 750; line-height: 1.1; letter-spacing: .02em; color: #fff;
-  text-shadow: 0 6px 34px rgba(0, 0, 0, .45);
-  animation: stPop .34s cubic-bezier(.2, .9, .3, 1.15) both;
-}
-.st-name.big { font-size: clamp(64px, 12vw, 190px); }
-.st-name.multi { font-size: clamp(36px, 5.4vw, 88px); }
-.st-name.multi + .st-name.multi::before {
-  content: '、'; opacity: .5; font-weight: 400; margin-right: .06em;
-}
-@keyframes stPop { from { opacity: 0; transform: translateY(14px) scale(.94); } to { opacity: 1; transform: none; } }
-
-.st-sign {
-  margin-top: clamp(16px, 2.8vh, 38px);
-  font-size: clamp(20px, 2.5vw, 42px); font-weight: 600; letter-spacing: .04em;
-  line-height: 1.4; max-width: 86vw; color: #ffe7d6;
-}
-.st-sign[data-rarity="rare"] { color: #a9d8ff; }
-.st-sign[data-rarity="legend"] { color: #ffc58c; }
-.st-sign:empty { display: none; }
-.st-meta {
-  margin-top: clamp(18px, 3.2vh, 42px);
-  font-size: clamp(14px, 1.5vw, 24px); letter-spacing: .04em; color: rgba(255, 255, 255, .66);
-}
+/* 大屏里只保留动效与结果本身：顶栏操作、底部胶囊、结果按钮、结束浮层都隐藏 */
+body.stage-body .fate-stage .stage-head,
+body.stage-body .fate-stage .capsule,
+body.stage-body .fate-stage .result-panel,
+body.stage-body .fate-stage .finished-overlay,
+body.stage-body .fate-stage .decode-hint { display: none; }
+body.stage-body .fate-stage .decode-stage { --result-reserve: 28px; }
 
 /* ---------- 大号倒计时 ---------- */
 .st-ring-wrap {
@@ -117,8 +114,16 @@ body.stage-body {
   display: block; position: absolute; left: 0; right: 0; bottom: 4.5vh; z-index: 7;
   text-align: center; font-size: clamp(12px, 1.1vw, 15px); letter-spacing: .08em;
   color: rgba(255, 255, 255, .58);
+  pointer-events: none;
 }
+/* 抽人动效下底色跟随应用主题：关闭按钮与提示改成主题令牌，避免浅底白字看不清 */
+.st-root.fate-mode .st-close {
+  background: var(--surface-solid); border-color: var(--border-strong); color: var(--ink);
+  box-shadow: 0 8px 22px -12px rgba(28, 32, 39, .35);
+}
+.st-root.fate-mode .st-close:hover { background: var(--surface-2); }
+.st-root.fate-mode .st-hint { color: var(--ink-faint); }
 
 @media (prefers-reduced-motion: reduce) {
-  .st-root.on, .st-name { animation: none; }
+  .st-root.on { animation: none; }
 }
