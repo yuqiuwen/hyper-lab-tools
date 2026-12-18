@@ -24,7 +24,7 @@ tools/diandao-weizhi/
 │   └── js/
 │       ├── 00-util.js … 09-console.js   应用逻辑（点名、计时、分组、名单、主控台）
 │       ├── 10-bridge.js       DesktopBridge：Tauri 命令调用 + 跨窗口同步
-│       ├── 11-orb.js          Orb：悬浮球的展开收起、抽人 / 撤回 / 分组 / 计时
+│       ├── 11-orb.js          Orb：悬浮球的展开收起、抽人动效 / 中控台入口
 │       └── 12-stage.js        Stage：大屏层的抽人结果与倒计时渲染
 ├── scripts/make-icons.py      重新生成应用图标（rsvg-convert + Pillow + iconutil）
 └── src-tauri/
