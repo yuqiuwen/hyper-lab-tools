@@ -46,9 +46,14 @@ tools/diandao-weizhi/
   - 分组：读 `toolStates.group`（组数 / 每组人数），结果写 `toolStates['group-result'].__global__`
     （`{ classId, mode, value, groups, leaders, savedAt }`），主窗口分组页与它双向同步；
   - 悬浮球位置偏好：`localStorage['diandao.orb.v1']`（`{ edge, centerY }`）。
-- **展开与收起**：悬浮球页面监听 `mouseenter / mouseleave`，移入 110ms 后展开、移出 620ms 后收起（拖动期间不收起），
+- **展开与收起**：收起窗口 36×72（透明留白 + 30×60 半圆把手，留白让悬停/点击更好命中）；展开 208×208，
+  是四片 90° 扇形（用 `clip-path` 裁切）+ 中央小圆撤回钮的圆盘：上方倒计时（蓝）、右侧分组（紫）、
+  下方中控台（灰）、左侧抽人（橙）。悬停 60ms 后展开、移出 460ms 后收起（拖动期间不收起），
+  展开后 520ms 为保护期，避免窗口改尺寸触发一次假 `mouseleave` 把圆盘立刻收起；
+  把手同时监听 `pointerdown` 与 `click`，面板未激活时第一次点击也能立即展开。
   每次切换调用 Rust 的 `orb_layout(expanded, edge, centerY)` 调整窗口尺寸与贴边位置。
-- **拖动吸附**：按住圆盘空白处（`data-tauri-drag-region`）拖动，`WindowEvent::Moved` 防抖 260ms 后由 Rust
+- **中控台**：点下方扇形调用 `focus_main` 显示并聚焦主窗口，然后收回半圆。
+- **拖动吸附**：按住圆盘外圈 / 十字缝（`data-tauri-drag-region`）拖动，`WindowEvent::Moved` 防抖 260ms 后由 Rust
   按所在显示器判断左 / 右边缘并 `set_position`，再广播 `orb-snapped` 让页面记住新位置。
 - **大屏展示**：`stage_show(payload)` 把内容存档到 Rust 的 `StageState` 并广播 `diandao-stage`；
   `stage.html` 首次加载用 `stage_ready` 拉取待显示内容。`draw` 显示姓名（单人超大 / 多人并排）+ 签文 + 本轮剩余，
@@ -64,7 +69,7 @@ tools/diandao-weizhi/
 | 平台 | 处理 |
 | --- | --- |
 | Windows | 悬浮球与大屏层为无边框透明置顶窗口，追加 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW \| WS_EX_TOPMOST`：点击不抢焦点、不进任务栏 / Alt-Tab。大屏层用 `set_ignore_cursor_events(true)` 点击穿透。后台线程每 1.5 秒依次把大屏层与悬浮球 `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE)` 重新置顶，避免被 PPT 放映窗口压下去。 |
-| macOS | 通过 `tauri-nspanel` 把窗口转成 `NSPanel`，设置 `NSWindowStyleMaskNonActivatingPanel`（点击不激活应用）、`NSStatusWindowLevel`（25）、`NSWindowCollectionBehaviorFullScreenAuxiliary \| CanJoinAllSpaces`，可浮在其他应用的全屏 Space 上；`setHidesOnDeactivate(false)`、`setBecomesKeyOnlyIfNeeded(true)`、`set_released_when_closed(false)`。大屏层 `order_front_regardless()` 并忽略鼠标事件。 |
+| macOS | 通过 `tauri-nspanel` 把窗口转成 `NSPanel`，设置 `NSWindowStyleMaskNonActivatingPanel`（点击不激活应用）、`NSStatusWindowLevel`（25）、`NSWindowCollectionBehaviorFullScreenAuxiliary \| CanJoinAllSpaces`，可浮在其他应用的全屏 Space 上；`setHidesOnDeactivate(false)`、`setBecomesKeyOnlyIfNeeded(true)`、`set_released_when_closed(false)`、`set_accepts_mouse_moved_events(true)`（未激活也接收鼠标移动，悬停更可靠）；悬浮球窗口创建时 `.accept_first_mouse(true)`，主窗口配置 `acceptFirstMouse: true`，应用未激活时第一次点击也直接生效。大屏层 `order_front_regardless()` 并忽略鼠标事件。 |
 | 其他 | 普通置顶窗口（仅保证能编译，未做特别优化）。 |
 
 **线程模型**：macOS 的 AppKit 调用（建窗、`set_level`、NSPanel 属性）必须在主线程执行，而 Tauri 的 `async`

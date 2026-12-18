@@ -41,6 +41,9 @@ const DesktopBridge = {
   stageReady() { return this.invoke('stage_ready'); },
   stageHide() { return this.invoke('stage_hide'); },
 
+  /* ---------- 主窗口 ---------- */
+  focusMain() { return this.invoke('focus_main'); },
+
   /* ---------- Tauri 事件 ---------- */
   emitEvent(name, payload) {
     if (!this.isDesktop()) return;

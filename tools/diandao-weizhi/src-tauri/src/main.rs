@@ -35,9 +35,9 @@ const STAGE_LABEL: &str = "stage";
 
 /// 圆形遥控器展开后的窗口边长（逻辑像素，与 orb.css 的 208×208 对应）
 const ORB_EXPANDED: f64 = 208.0;
-/// 收起时的半圆把手尺寸（逻辑像素，与 orb.css 对应）
-const ORB_COLLAPSED_W: f64 = 28.0;
-const ORB_COLLAPSED_H: f64 = 56.0;
+/// 收起时的半圆把手窗口尺寸（逻辑像素）：30×60 把手 + 四周透明留白，悬停/点击更容易命中
+const ORB_COLLAPSED_W: f64 = 36.0;
+const ORB_COLLAPSED_H: f64 = 72.0;
 /// 悬浮球被拖动后，多久没有新的移动事件就认为松手、执行边缘吸附（毫秒）
 const SNAP_DELAY_MS: u64 = 260;
 /// NSStatusWindowLevel = 25：高于普通全屏窗口，低于屏幕保护层
@@ -74,6 +74,7 @@ fn main() {
             show_orb,
             hide_orb,
             orb_layout,
+            focus_main,
             stage_show,
             stage_ready,
             stage_hide
@@ -167,6 +168,19 @@ async fn stage_hide(app: AppHandle) -> Result<(), String> {
     })
 }
 
+/// 从悬浮球回到主窗口（中控台）：显示、取消最小化并置前聚焦
+#[tauri::command]
+async fn focus_main(app: AppHandle) -> Result<(), String> {
+    run_on_main(app, |a| {
+        let win = a
+            .get_webview_window("main")
+            .ok_or_else(|| "main window missing".to_string())?;
+        let _ = win.unminimize();
+        let _ = win.show();
+        win.set_focus().map_err(|e| e.to_string())
+    })
+}
+
 /// macOS：把窗口操作投递到主线程执行，并等待结果返回给前端
 #[cfg(target_os = "macos")]
 fn run_on_main<T, F>(app: AppHandle, f: F) -> Result<T, String>
@@ -255,6 +269,8 @@ fn configure_orb(win: &WebviewWindow) {
         use tauri_nspanel::WebviewWindowExt;
         if let Ok(panel) = win.to_panel() {
             setup_panel(&panel, false);
+            // 让未激活的面板也能收到鼠标移动事件，悬停展开更可靠
+            panel.set_accepts_mouse_moved_events(true);
         }
     }
     #[cfg(windows)]

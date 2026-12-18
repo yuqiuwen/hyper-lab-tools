@@ -9,20 +9,45 @@
 </head>
 <body class="orb-body" data-edge="right" data-timer="idle">
 <div id="orb" class="orb-root">
-  <button id="orb-handle" class="orb-handle" type="button" title="点到为止 · 展开悬浮球" aria-label="展开悬浮球">
+  <button id="orb-handle" class="orb-handle" type="button" title="点到为止 · 悬停或点击展开" aria-label="展开悬浮球">
     <span class="orb-handle-logo" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6Q13.2 10.8 21.4 12Q13.2 13.2 12 21.4Q10.8 13.2 2.6 12Q10.8 10.8 12 2.6Z"/></svg>
     </span>
   </button>
-  <div id="orb-panel" class="orb-panel" data-tauri-drag-region title="按住空白处拖动，松手自动贴边">
+  <div id="orb-panel" class="orb-panel" data-tauri-drag-region title="按住边缘空白处拖动，松手自动贴边">
     <svg class="orb-ring" viewBox="0 0 208 208" aria-hidden="true">
       <circle class="orb-ring-track" cx="104" cy="104" r="100"/>
       <circle id="orb-ring-bar" class="orb-ring-bar" cx="104" cy="104" r="100"/>
     </svg>
-    <button id="orb-timer" class="orb-btn orb-sat orb-top" type="button">倒计时</button>
-    <button id="orb-group" class="orb-btn orb-sat orb-right" type="button">分组</button>
-    <button id="orb-undo" class="orb-btn orb-sat orb-left" type="button">撤回</button>
-    <button id="orb-draw" class="orb-btn orb-center" type="button">抽 1 人</button>
+    <button id="orb-timer" class="orb-sector orb-s-top" type="button" aria-label="开始或暂停课堂计时">
+      <span class="orb-face">
+        <span class="orb-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+        <span class="orb-lbl">倒计时</span>
+      </span>
+    </button>
+    <button id="orb-group" class="orb-sector orb-s-right" type="button" aria-label="随机分组">
+      <span class="orb-face">
+        <span class="orb-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="7" r="2.3"/><circle cx="18" cy="7" r="2.3"/><circle cx="12" cy="17" r="2.3"/><path d="M8 8.4l2.4 6M16 8.4l-2.4 6M8.4 7h7.2"/></svg></span>
+        <span class="orb-lbl">分组</span>
+      </span>
+    </button>
+    <button id="orb-home" class="orb-sector orb-s-bottom" type="button" aria-label="进入中控台">
+      <span class="orb-face">
+        <span class="orb-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg></span>
+        <span class="orb-lbl">中控台</span>
+      </span>
+    </button>
+    <button id="orb-draw" class="orb-sector orb-s-left" type="button" aria-label="抽 1 人">
+      <span class="orb-face">
+        <span class="orb-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L7 10l5.1-1.9L12 3z"/></svg></span>
+        <span class="orb-lbl">抽 1 人</span>
+      </span>
+    </button>
+    <button id="orb-undo" class="orb-hub" type="button" title="撤回上一次" aria-label="撤回上一次">
+      <span class="orb-hub-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></span>
+      <span class="orb-hub-lbl">撤回</span>
+    </button>
+    <div id="orb-toast" class="orb-toast" role="status" aria-live="polite"></div>
   </div>
 </div>
 <script>window.__DIANDAO_ORB__ = true;</script>

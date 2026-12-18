@@ -8,6 +8,9 @@
  */
 const ORB_PREFS_KEY = 'diandao.orb.v1';
 const ORB_RING_C = 2 * Math.PI * 100; // 与 orb.css 里 r=100 的进度环对应
+const ORB_HOVER_IN_MS = 60;           // 鼠标移入把手后多久展开
+const ORB_HOVER_OUT_MS = 460;         // 鼠标移出圆盘后多久收回
+const ORB_HOVER_GUARD_MS = 520;       // 刚展开时的保护期：窗口改尺寸可能触发一次假 mouseleave
 
 const Orb = {
   els: {},
@@ -28,7 +31,8 @@ const Orb = {
   tickHandle: 0,
   hoverIn: 0,
   hoverOut: 0,
-  flashTimer: 0,
+  toastTimer: 0,
+  hoverGuardUntil: 0,
   _dragGuardUntil: 0,
   _applyingRemote: false,
   _syncTimer: 0,
@@ -40,9 +44,12 @@ const Orb = {
       handle: $('#orb-handle'),
       panel: $('#orb-panel'),
       draw: $('#orb-draw'),
+      drawLabel: $('#orb-draw .orb-lbl'),
       undo: $('#orb-undo'),
       timerBtn: $('#orb-timer'),
       group: $('#orb-group'),
+      home: $('#orb-home'),
+      toast: $('#orb-toast'),
       ringBar: $('#orb-ring-bar'),
     };
     const prefs = this.readPrefs();
@@ -100,7 +107,12 @@ const Orb = {
     const root = this.els.root;
     root.addEventListener('mouseenter', () => this.onHover(true));
     root.addEventListener('mouseleave', () => this.onHover(false));
-    this.els.handle.addEventListener('click', () => this.expand());
+    // pointerdown 比 click 更早响应：面板未激活 / 第一次点击时也能立刻展开
+    const handle = this.els.handle;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button === 0 || e.pointerType === 'touch') this.expand();
+    });
+    handle.addEventListener('click', () => this.expand());
     // 在圆盘空白处按下表示要拖动：拖动期间不要因为鼠标离开而收起
     this.els.panel.addEventListener('mousedown', (e) => {
       if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-tauri-drag-region')) {
@@ -114,16 +126,17 @@ const Orb = {
     clearTimeout(this.hoverOut);
     if (inside) {
       if (this.expanded) return;
-      this.hoverIn = setTimeout(() => this.expand(), 110);
+      this.hoverIn = setTimeout(() => this.expand(), ORB_HOVER_IN_MS);
     } else if (this.expanded) {
-      this.hoverOut = setTimeout(() => this.tryCollapse(), 620);
+      this.hoverOut = setTimeout(() => this.tryCollapse(), ORB_HOVER_OUT_MS);
     }
   },
 
   tryCollapse() {
     if (!this.expanded) return;
-    if (Date.now() < this._dragGuardUntil) {
-      this.hoverOut = setTimeout(() => this.tryCollapse(), 240);
+    const wait = Math.max(this.hoverGuardUntil, this._dragGuardUntil) - Date.now();
+    if (wait > 0) {
+      this.hoverOut = setTimeout(() => this.tryCollapse(), wait + 30);
       return;
     }
     this.collapse();
@@ -131,15 +144,19 @@ const Orb = {
 
   async expand() {
     if (this.expanded) return;
+    clearTimeout(this.hoverIn);
     clearTimeout(this.hoverOut);
-    this.refreshFromStore();
+    this.hoverGuardUntil = Date.now() + ORB_HOVER_GUARD_MS;
     this.expanded = true;
     this.els.root.classList.add('expanded');
+    this.refreshFromStore();
     await this.applyLayout(true);
   },
 
   async collapse() {
     if (!this.expanded) return;
+    clearTimeout(this.hoverIn);
+    clearTimeout(this.hoverOut);
     this.expanded = false;
     this.els.root.classList.remove('expanded');
     await this.applyLayout(false);
@@ -367,40 +384,37 @@ const Orb = {
     const count = this.settings.count;
     const exhausted = this.settings.noRepeat && total > 0 && pool.length === 0;
     e.undo.disabled = this.undoStack.length === 0;
+    e.draw.classList.remove('reset');
     if (!cls || total === 0) {
       e.draw.disabled = true;
-      e.draw.classList.remove('reset');
-      e.draw.textContent = '抽 1 人';
+      e.drawLabel.textContent = '抽 1 人';
       e.draw.title = cls ? '本班还没有出勤学生' : '请先在主窗口创建班级';
       return;
     }
     if (exhausted) {
       e.draw.disabled = false;
       e.draw.classList.add('reset');
-      e.draw.textContent = '重置本轮';
+      e.drawLabel.textContent = '重置本轮';
       e.draw.title = '本轮全员已抽完，点一下重新开始';
       return;
     }
     const n = Math.min(count, Math.max(1, pool.length));
     e.draw.disabled = pool.length === 0;
-    e.draw.classList.remove('reset');
-    e.draw.textContent = count > 1 ? `抽 ${n} 人` : '抽 1 人';
+    e.drawLabel.textContent = count > 1 ? `抽 ${n} 人` : '抽 1 人';
     e.draw.title = `奖池剩余 ${pool.length} / ${total} 人`;
   },
 
-  /* 中央按钮短暂反馈（分组结果 / 提示），结束后恢复原样 */
-  flashCenter(text, tone, ms = 2000) {
-    const b = this.els.draw;
-    clearTimeout(this.flashTimer);
-    b.disabled = true;
-    b.classList.remove('reset', 'flash', 'warn');
-    if (tone === 'purple') b.classList.add('flash');
-    else if (tone === 'warn') b.classList.add('warn');
-    b.textContent = text;
-    this.flashTimer = setTimeout(() => {
-      b.classList.remove('flash', 'warn');
-      this.renderFate();
-    }, ms);
+  /* 圆盘中央短暂提示（分组结果 / 出错提醒），结束后自动消失 */
+  toastCenter(text, tone, ms = 1800) {
+    const t = this.els.toast;
+    if (!t) return;
+    clearTimeout(this.toastTimer);
+    t.className = 'orb-toast' + (tone === 'purple' ? ' purple' : tone === 'warn' ? ' warn' : '');
+    t.textContent = text;
+    // 先让浏览器应用基础样式，再加 on 触发过渡
+    void t.offsetWidth;
+    t.classList.add('on');
+    this.toastTimer = setTimeout(() => t.classList.remove('on'), ms);
   },
 
   /* ---------- 随机分组：按主窗口设置立即分组，结果写入共享存储 ---------- */
@@ -419,9 +433,9 @@ const Orb = {
   runGroup() {
     Store.load();
     const cls = Store.currentClass();
-    if (!cls) { this.flashCenter('先建班级', 'warn'); return; }
+    if (!cls) { this.toastCenter('先建班级', 'warn'); return; }
     const list = Store.presentStudents(cls.id);
-    if (!list.length) { this.flashCenter('还没有学生', 'warn'); return; }
+    if (!list.length) { this.toastCenter('还没有学生', 'warn'); return; }
     const saved = Store.state.toolStates?.group || {};
     const mode = saved.mode === 'size' ? 'size' : 'count';
     const value = clamp(Math.round(Number(saved.value) || 4), 2, 20);
@@ -471,7 +485,7 @@ const Orb = {
       leaders: [],
       savedAt: Date.now(),
     });
-    this.flashCenter(`已分 ${best.length} 组`, 'purple', 2200);
+    this.toastCenter(`已分 ${best.length} 组`, 'purple', 2000);
   },
 
   /* ---------- 课堂计时 ---------- */
@@ -654,9 +668,16 @@ const Orb = {
     }, 50);
   },
 
+  /* ---------- 进入主控台 ---------- */
+  async goHome() {
+    await DesktopBridge.focusMain();
+    this.collapse();
+  },
+
   bind() {
     const e = this.els;
     this.bindHover();
+    e.home.addEventListener('click', () => this.goHome());
     e.draw.addEventListener('click', () => {
       if (e.draw.classList.contains('reset')) this.resetRound();
       else this.draw();
