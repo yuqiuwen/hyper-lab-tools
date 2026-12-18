@@ -82,8 +82,10 @@ where
     F: FnOnce(&AppHandle) -> Result<(), String> + Send + 'static,
 {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    // 先克隆一份给闭包用：run_on_main_thread 调用期间会借用 app，不能直接把 app move 进闭包
+    let app_in_closure = app.clone();
     app.run_on_main_thread(move || {
-        let _ = tx.send(f(&app));
+        let _ = tx.send(f(&app_in_closure));
     })
     .map_err(|e| e.to_string())?;
     rx.recv().map_err(|e| e.to_string())?
@@ -163,9 +165,12 @@ fn place_bar(win: &WebviewWindow) {
     }
 }
 
+#[allow(deprecated)]
 fn configure_bar(win: &WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
+        // tauri-nspanel 的 cocoa 依赖在新版 cocoa 里标了 deprecated，但 API 仍可用，这里静音警告
+        #[allow(deprecated)]
         use tauri_nspanel::cocoa::appkit::NSWindowCollectionBehavior;
         use tauri_nspanel::WebviewWindowExt;
         if let Ok(panel) = win.to_panel() {
