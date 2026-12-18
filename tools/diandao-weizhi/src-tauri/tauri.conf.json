@@ -18,7 +18,8 @@
         "minWidth": 960,
         "minHeight": 640,
         "center": true,
-        "resizable": true
+        "resizable": true,
+        "acceptFirstMouse": true
       }
     ],
     "security": {
@@ -39,7 +40,7 @@
     "copyright": "© 2026 超文本实验室 · HyperLab",
     "category": "Education",
     "shortDescription": "点到为止 · 课堂互动工具",
-    "longDescription": "离线课堂互动工具：随机点名、课堂计时、随机分组、课堂便签。桌面版支持在 PPT 全屏放映时使用的置顶悬浮条。",
+    "longDescription": "离线课堂互动工具：随机点名、课堂计时、随机分组、课堂便签。桌面版支持在 PPT 全屏放映时使用的贴边悬浮球与大屏展示层。",
     "windows": {
       "nsis": {
         "languages": [

@@ -238,6 +238,8 @@ fn create_orb(app: &AppHandle) -> tauri::Result<()> {
         .transparent(true)
         .focused(false)
         .visible(false)
+        // macOS：面板未激活时第一次点击也直接落到网页按钮上，不用点两下
+        .accept_first_mouse(true)
         .build()?;
     configure_orb(&win);
     // 先放到右边缘中部；前端读到上次保存的位置后会立刻再调一次 orb_layout 校正
