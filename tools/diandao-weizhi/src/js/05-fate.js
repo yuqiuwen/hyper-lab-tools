@@ -79,10 +79,11 @@ const FateDraw = {
       this.undoStack = (saved.undoStack || []).slice(-20);
       this.recent = (saved.recent || []).slice(0, 100);
       this.roundSettings = Object.assign({ noRepeat: true, showSign: true, count: 1, multiCount: 2 }, saved.settings || {});
+      this.roundSettings.roundId = saved.roundId || uid();
     } else {
       this.drawn = []; this.undoStack = [];
       this.recent = saved && saved.classId === this.classId ? (saved.recent || []).slice(0, 100) : [];
-      this.roundSettings = { noRepeat: true, showSign: true, count: 1, multiCount: 2 };
+      this.roundSettings = { noRepeat: true, showSign: true, count: 1, multiCount: 2, roundId: uid() };
       if (expired) {
         this.persist();
         setTimeout(() => toast('距上次抽取已超过 2 小时，已自动开始新一轮'), 600);
@@ -156,10 +157,11 @@ const FateDraw = {
       this.undoStack = (saved.undoStack || []).slice(-20);
       this.recent = (saved.recent || []).slice(0, 100);
       this.roundSettings = Object.assign({ noRepeat: true, showSign: true, count: 1, multiCount: 2 }, saved.settings || {});
+      this.roundSettings.roundId = saved.roundId || uid();
     } else {
       this.drawn = []; this.undoStack = [];
       this.recent = saved && saved.classId === this.classId ? (saved.recent || []).slice(0, 100) : [];
-      this.roundSettings = { noRepeat: true, showSign: true, count: 1, multiCount: 2 };
+      this.roundSettings = { noRepeat: true, showSign: true, count: 1, multiCount: 2, roundId: uid() };
     }
     this.roundSettings.count = clamp(Math.round(Number(this.roundSettings.count) || 1), 1, 6);
     this.roundSettings.multiCount = clamp(Math.round(Number(this.roundSettings.multiCount) || 2), 2, 6);
@@ -409,10 +411,11 @@ const FateDraw = {
     // 已经点过名就变成「再抽一位」，让按钮始终描述下一步动作；多人模式带上人数
     const multi = this.isMulti();
     const want = this.effectiveCount();
+    const hasDrawn = this.drawn.length > 0 || this.undoStack.length > 0;
     if (multi) {
-      this.mainBtn.textContent = this.drawn.length ? `再抽 ${want} 位` : `开抽 ${want} 位！`;
+      this.mainBtn.textContent = hasDrawn ? `再抽 ${want} 位` : `开抽 ${want} 位！`;
     } else {
-      this.mainBtn.textContent = this.drawn.length ? '再抽一位' : '开抽！';
+      this.mainBtn.textContent = hasDrawn ? '再抽一位' : '开抽！';
     }
     if (this.againBtn) {
       const label = this.againBtn.querySelector('span');
@@ -511,6 +514,8 @@ const FateDraw = {
         : `全班只有 ${targets.length} 人，已全部抽出`);
     }
     this.targets = targets;
+    // 关闭「本轮不重复」期间抽取只作记录，不累计进本轮已抽名单；重新打开开关后奖池恢复到关闭前的进度
+    targets.forEach(t => { t.inDrawn = !!this.roundSettings.noRepeat; });
     this.target = targets[0];
     this.state = 'decoding';
     this.renderStatus();
@@ -1120,10 +1125,11 @@ const FateDraw = {
         noSnapshot: no || undefined,
         rarity: t.rarity, sign: t.sign,
         result: 'drawn', mode: t.mode,
+        inDrawn: t.inDrawn !== false,
       };
       if (batchId) rec.batchId = batchId;
       t.record = rec;
-      this.drawn.push(s.id);
+      if (rec.inDrawn) this.drawn.push(s.id);
       this.undoStack.push(rec);
       if (this.undoStack.length > 20) this.undoStack.shift();
       this.recent.unshift(rec);
@@ -1197,8 +1203,10 @@ const FateDraw = {
       }
     }
     recs.forEach(rec => {
-      const idx = this.drawn.indexOf(rec.studentId);
-      if (idx >= 0) this.drawn.splice(idx, 1);
+      if (rec.inDrawn !== false) {
+        const idx = this.drawn.indexOf(rec.studentId);
+        if (idx >= 0) this.drawn.splice(idx, 1);
+      }
       const hist = this.recent.find(r => r.id === rec.id);
       if (hist) hist.result = 'undone';
     });
@@ -1327,7 +1335,7 @@ const FateDraw = {
     const undoIdx = this.undoStack.findIndex(x => x.id === id);
     const inRound = undoIdx >= 0;
     const roundId = this.roundSettings.roundId;
-    const drawnIdx = (inRound && rec.result !== 'undone') ? this.drawn.lastIndexOf(rec.studentId) : -1;
+    const drawnIdx = (inRound && rec.result !== 'undone' && rec.inDrawn !== false) ? this.drawn.lastIndexOf(rec.studentId) : -1;
     this.recent.splice(idx, 1);
     if (inRound) {
       this.undoStack.splice(undoIdx, 1);
